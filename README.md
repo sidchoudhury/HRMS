@@ -44,6 +44,25 @@ Set `DISABLE_DEMO_ACCOUNTS=true` before going live: the panel disappears and the
 - Audit log is append-only (database triggers block update/delete) and hash-chained.
 - Salary payment is recorded only with a Manual UTR / NEFT / RTGS / Cash Receipt reference; the system never initiates a bank transfer.
 
+## ERP integration (Company & Branch masters)
+
+The ERP is the system of record for the company profile and the branch master. In HRMS they are view-only: branches cannot be created, renamed or deleted here (only the attendance geofence pin and radius, and the letter signatory, are HRMS settings).
+
+- **Push (recommended):** set `ERP_SYNC_KEY`. Whenever a company or branch is created or changed, the ERP calls `POST /api/v1/integrations/erp/sync` with header `X-ERP-Key: <ERP_SYNC_KEY>`.
+- **Pull:** set `ERP_SYNC_URL` (and `ERP_API_KEY`, sent as a Bearer token). A Super Administrator clicks **Sync now** under System Settings and HRMS fetches the same JSON from that URL.
+
+Payload (both directions). Branches are matched by `code`; unknown codes are created, known ones updated. `lat`, `lng`, `geofence_m` and `active` are optional. `"replace": true` means the list is complete, so active branches missing from it are deactivated.
+
+```json
+{
+  "company": { "name": "ZKC INDIA", "legal_name": "", "address": "", "phone": "", "email": "", "website": "", "gstin": "", "pan": "", "cin": "", "pf_code": "", "esi_code": "" },
+  "branches": [ { "code": "LCJDV01", "name": "Lightcircle Jaidev Vihar", "city": "Bhubaneswar", "state": "Odisha", "address": "", "active": true } ],
+  "replace": false
+}
+```
+
+Every sync is written to the audit trail. Until the first sync, HRMS shows the three seeded branches.
+
 ## Optional integrations
 
 - **Copilot and business-card OCR** need `GEMINI_API_KEY`; calls are proxied by the server and the key never reaches the browser. Without it the UI shows a "not configured" state.

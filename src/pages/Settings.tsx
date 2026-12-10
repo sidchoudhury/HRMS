@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Building2, DatabaseBackup, Download, History, Mail, MapPin, RotateCcw, Save, Send, Settings as Cog, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { Building2, DatabaseBackup, Download, History, Mail, MapPin, RefreshCw, RotateCcw, Save, Send, Settings as Cog, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { api, downloadFile } from '../lib/api.ts';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDateTime } from '../lib/format.ts';
@@ -8,25 +8,52 @@ import { LeafletMap } from '../components/LeafletMap.tsx';
 
 type Tab = 'company' | 'branches' | 'smtp' | 'backup' | 'audit';
 
+function ErpCard({ onSynced }: { onSynced: () => void }) {
+  const { toast, fail } = useToast();
+  const { data, setData } = useApi<any>('/erp/status');
+  const [busy, setBusy] = useState(false);
+  const sync = async () => { setBusy(true); try { const r = await api.post('/erp/sync-now'); setData(r.status); toast(`Synced from ERP: ${r.result.created.length} new, ${r.result.updated.length} updated branch(es).`); onSynced(); } catch (e) { fail(e); api.get('/erp/status').then(setData).catch(() => {}); } finally { setBusy(false); } };
+  const last = data?.last;
+  return (
+    <Card className="mb-4"><CardHeader icon={RefreshCw} title="ERP connection" subtitle="The Company and Branch masters are created and maintained in the ERP. HRMS only shows them."
+      actions={<Button size="sm" variant="secondary" icon={RefreshCw} loading={busy} disabled={!data?.pull_enabled} title={data?.pull_enabled ? 'Fetch the latest masters from the ERP' : 'Set ERP_SYNC_URL on the server to enable pull'} onClick={sync}>Sync now</Button>} />
+      {!data ? <Spinner /> : (
+        <div className="flex flex-wrap gap-x-10 gap-y-3 p-5 text-sm">
+          <div><p className="label !mb-0.5">ERP push (webhook)</p><Badge tone={data.push_enabled ? 'good' : 'warn'} label={data.push_enabled ? 'Enabled' : 'Not configured'} /></div>
+          <div><p className="label !mb-0.5">ERP pull (Sync now)</p><Badge tone={data.pull_enabled ? 'good' : 'warn'} label={data.pull_enabled ? 'Enabled' : 'Not configured'} /></div>
+          <div><p className="label !mb-0.5">Last sync</p>{last ? <p><Badge tone={last.status === 'ok' ? 'good' : 'bad'} label={last.status === 'ok' ? 'Successful' : 'Failed'} /> <span className="muted text-xs">{fmtDateTime(last.at)} · {last.source}</span></p> : <p className="muted">Never synced — showing the initial data</p>}</div>
+          {last?.status === 'ok' && <div><p className="label !mb-0.5">Last result</p><p className="text-xs">{last.branches_received} branch(es) received · {last.created.length} new · {last.updated.length} updated · {last.deactivated.length} deactivated{last.company_updated ? ' · company updated' : ''}</p></div>}
+          {last?.status === 'failed' && <p className="w-full text-xs text-rose-600">{last.error}</p>}
+          {!data.push_enabled && !data.pull_enabled && <p className="muted w-full text-xs">To connect: set <code>ERP_SYNC_KEY</code> so the ERP can push to <code>POST /api/v1/integrations/erp/sync</code>, or set <code>ERP_SYNC_URL</code> / <code>ERP_API_KEY</code> so HRMS can pull. See the README.</p>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Company() {
   const { reloadMeta } = useApp();
   const { toast, fail } = useToast();
-  const { data } = useApi<any>('/settings/company');
+  const { data, reload } = useApi<any>('/settings/company');
   const [f, setF] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (data) setF(data); }, [data]);
   if (!f) return <Spinner />;
-  const b = (k: string) => ({ value: f[k] ?? '', onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
-  const save = async () => { setBusy(true); try { await api.put('/settings/company', f); await reloadMeta(); toast('Company profile saved. It appears on payslips, letters and reports.'); } catch (e) { fail(e); } finally { setBusy(false); } };
+  const save = async () => { setBusy(true); try { await api.put('/settings/company', f); await reloadMeta(); toast('Signatory saved.'); } catch (e) { fail(e); } finally { setBusy(false); } };
+  const ro = (label: string, k: string, cls = '') => <Field label={label} className={cls}><input className="input" readOnly disabled value={f[k] ?? ''} /></Field>;
   return (
-    <Card><CardHeader icon={Building2} title="Company profile" subtitle="Printed on payslips, HR letters and reports" actions={<Button size="sm" icon={Save} loading={busy} onClick={save}>Save</Button>} />
-      <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
-        <Field label="Company name" required><input className="input" {...b('name')} /></Field><Field label="Legal name"><input className="input" {...b('legal_name')} /></Field><Field label="Website"><input className="input" {...b('website')} /></Field>
-        <Field label="Registered address" className="sm:col-span-2 lg:col-span-3"><input className="input" {...b('address')} /></Field>
-        <Field label="Phone"><input className="input" {...b('phone')} /></Field><Field label="HR email"><input className="input" {...b('email')} /></Field><Field label="CIN"><input className="input" {...b('cin')} /></Field>
-        <Field label="GSTIN"><input className="input" {...b('gstin')} /></Field><Field label="Company PAN"><input className="input" {...b('pan')} /></Field><Field label="PF establishment code"><input className="input" {...b('pf_code')} /></Field>
-        <Field label="ESI employer code"><input className="input" {...b('esi_code')} /></Field><Field label="Authorised signatory"><input className="input" {...b('signatory_name')} /></Field><Field label="Signatory title"><input className="input" {...b('signatory_title')} /></Field>
-      </div></Card>
+    <>
+      <ErpCard onSynced={() => { reload(); reloadMeta(); }} />
+      <Card><CardHeader icon={Building2} title="Company profile" subtitle="Synced from the ERP — view only. Printed on payslips, HR letters and reports." actions={<Badge tone="neutral" label="Managed in ERP" />} />
+        <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
+          {ro('Company name', 'name')}{ro('Legal name', 'legal_name')}{ro('Website', 'website')}
+          {ro('Registered address', 'address', 'sm:col-span-2 lg:col-span-3')}
+          {ro('Phone', 'phone')}{ro('HR email', 'email')}{ro('CIN', 'cin')}{ro('GSTIN', 'gstin')}{ro('Company PAN', 'pan')}{ro('PF establishment code', 'pf_code')}{ro('ESI employer code', 'esi_code')}
+        </div></Card>
+      <Card className="mt-4"><CardHeader title="Letter signatory" subtitle="HRMS-only setting: the name printed as authorised signatory on payslips and HR letters" actions={<Button size="sm" icon={Save} loading={busy} onClick={save}>Save</Button>} />
+        <div className="grid gap-4 p-5 sm:grid-cols-2"><Field label="Authorised signatory"><input className="input" value={f.signatory_name ?? ''} onChange={(e) => setF({ ...f, signatory_name: e.target.value })} /></Field>
+          <Field label="Signatory title"><input className="input" value={f.signatory_title ?? ''} onChange={(e) => setF({ ...f, signatory_title: e.target.value })} /></Field></div></Card>
+    </>
   );
 }
 
@@ -36,19 +63,20 @@ function Branches() {
   const { data, reload } = useApi<any[]>('/branches');
   const [edit, setEdit] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const save = async () => { setBusy(true); try { await api.patch(`/branches/${edit.id}`, edit); toast('Branch updated.'); setEdit(null); reload(); reloadMeta(); } catch (e) { fail(e); } finally { setBusy(false); } };
+  const save = async () => { setBusy(true); try { await api.patch(`/branches/${edit.id}`, { lat: edit.lat, lng: edit.lng, geofence_m: edit.geofence_m }); toast('Attendance geofence updated.'); setEdit(null); reload(); reloadMeta(); } catch (e) { fail(e); } finally { setBusy(false); } };
   return (
     <>
-      <Card className="overflow-hidden"><CardHeader icon={MapPin} title="Branch master" subtitle="Canonical master — exactly three active branches. Address, coordinates and geofence radius are editable." />
-        {!data ? <Spinner /> : <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <Table head={['Branch', 'Code', 'Location', 'Geofence', '']}>{data.map((b) => (
-            <tr key={b.id}><td className="td"><p className="font-bold text-slate-900 dark:text-white">{b.name}</p><p className="muted text-xs">{b.address}</p></td><td className="td font-mono text-xs">{b.code}</td><td className="td">{b.city}, {b.state}</td><td className="td">{b.geofence_m} m</td><td className="td"><Button size="sm" variant="secondary" onClick={() => setEdit({ ...b })}>Edit</Button></td></tr>))}</Table>
-          <LeafletMap height={300} markers={data.map((b) => ({ lat: b.lat, lng: b.lng, label: b.name, text: 'B', popup: b.code }))} circles={data.map((b) => ({ lat: b.lat, lng: b.lng, radius: b.geofence_m }))} />
+      <ErpCard onSynced={() => { reload(); reloadMeta(); }} />
+      <Card className="overflow-hidden"><CardHeader icon={MapPin} title="Branch master" subtitle="Synced from the ERP — view only. Branches cannot be created, renamed or deleted here; only the HRMS attendance geofence can be positioned." actions={<Badge tone="neutral" label="Managed in ERP" />} />
+        {!data ? <Spinner /> : <div className="space-y-4 p-4">
+          <Table head={['Branch', 'Code', 'Location', 'Status', 'Geofence', '']}>{data.map((b) => (
+            <tr key={b.id}><td className="td"><p className="font-bold text-slate-900 dark:text-white">{b.name}</p><p className="muted text-xs">{b.address}</p></td><td className="td font-mono text-xs">{b.code}</td><td className="td">{[b.city, b.state].filter(Boolean).join(', ')}</td>
+              <td className="td"><Badge tone={b.active ? 'good' : 'neutral'} label={b.active ? 'Active' : 'Inactive'} /></td><td className="td">{b.geofence_m} m</td><td className="td"><Button size="sm" variant="secondary" onClick={() => setEdit({ ...b })}>Geofence</Button></td></tr>))}</Table>
+          <LeafletMap height={300} markers={data.filter((b) => b.active).map((b) => ({ lat: b.lat, lng: b.lng, label: b.name, text: 'B', popup: b.code }))} circles={data.filter((b) => b.active).map((b) => ({ lat: b.lat, lng: b.lng, radius: b.geofence_m }))} />
         </div>}
       </Card>
-      <Modal open={!!edit} onClose={() => setEdit(null)} size="lg" title={edit ? `Edit ${edit.name}` : ''} subtitle="Click the map to move the branch pin" footer={<><Button variant="secondary" onClick={() => setEdit(null)}>Cancel</Button><Button loading={busy} onClick={save}>Save branch</Button></>}>
+      <Modal open={!!edit} onClose={() => setEdit(null)} size="lg" title={edit ? `Attendance geofence — ${edit.name}` : ''} subtitle="Click the map to move the pin. Branch name, code and address come from the ERP." footer={<><Button variant="secondary" onClick={() => setEdit(null)}>Cancel</Button><Button loading={busy} onClick={save}>Save geofence</Button></>}>
         {edit && <div className="space-y-3">
-          <Field label="Address"><input className="input" value={edit.address ?? ''} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
           <div className="grid grid-cols-3 gap-3"><Field label="Latitude"><input type="number" step="any" className="input" value={edit.lat} onChange={(e) => setEdit({ ...edit, lat: e.target.value })} /></Field><Field label="Longitude"><input type="number" step="any" className="input" value={edit.lng} onChange={(e) => setEdit({ ...edit, lng: e.target.value })} /></Field><Field label="Geofence radius (m)"><input type="number" min={50} max={5000} className="input" value={edit.geofence_m} onChange={(e) => setEdit({ ...edit, geofence_m: e.target.value })} /></Field></div>
           <LeafletMap height={280} onPick={(lat, lng) => setEdit((p: any) => ({ ...p, lat: +lat.toFixed(6), lng: +lng.toFixed(6) }))} markers={[{ lat: Number(edit.lat), lng: Number(edit.lng), label: edit.name, text: 'B' }]} circles={[{ lat: Number(edit.lat), lng: Number(edit.lng), radius: Number(edit.geofence_m) || 200 }]} />
         </div>}
@@ -124,7 +152,7 @@ export default function Settings() {
   if (!can('settings', 'edit')) return <Card><Empty icon={ShieldAlert} title="Read-only access" hint="Only roles with edit permission can change system settings." /></Card>;
   return (
     <>
-      <PageHeader title="System Settings" icon={Cog} subtitle="Company profile, branch master, SMTP email, backups and the audit trail." actions={<span className="muted flex items-center gap-1.5 text-xs"><ShieldCheck className="size-4 text-emerald-600" />Every change here is audited</span>} />
+      <PageHeader title="System Settings" icon={Cog} subtitle="Company and branch masters (synced from the ERP), SMTP email, backups and the audit trail." actions={<span className="muted flex items-center gap-1.5 text-xs"><ShieldCheck className="size-4 text-emerald-600" />Every change here is audited</span>} />
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'company', label: 'Company Profile' }, { key: 'branches', label: 'Branch Master' }, { key: 'smtp', label: 'SMTP Email' }, { key: 'backup', label: 'Backup & Restore' }, { key: 'audit', label: 'Audit Trail' }]} />
       {tab === 'company' && <Company />}{tab === 'branches' && <Branches />}{tab === 'smtp' && <Smtp />}{tab === 'backup' && <Backups />}{tab === 'audit' && <Audit />}
     </>

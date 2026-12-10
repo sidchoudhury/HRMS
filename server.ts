@@ -8,6 +8,7 @@ import { HttpError } from './server/util.ts';
 import { authRouter, requireAuth, DEMO_DISABLED } from './server/auth.ts';
 import { engineRouter } from './server/engine.ts';
 import { api } from './server/routes.ts';
+import { erpRouter } from './server/erp.ts';
 import { bootstrap } from './server/seed.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -31,6 +32,7 @@ app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'zkc-india-hrms', time: new Date().toISOString() }));
 app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/integrations/erp', erpRouter);
 app.use('/api/v1', requireAuth, api, engineRouter);
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'API route not found')));
 

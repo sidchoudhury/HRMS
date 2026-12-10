@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS lifecycle (
   employee_id TEXT PRIMARY KEY REFERENCES employees(id), milestones TEXT NOT NULL, checklist TEXT NOT NULL,
   onboarding_status TEXT NOT NULL DEFAULT 'in_progress', onboarding_completed_at TEXT, onboarding_completed_by TEXT,
   provisioning TEXT NOT NULL, acknowledged_at TEXT, ack_name TEXT,
-  probation_end TEXT, probation_status TEXT NOT NULL DEFAULT 'on_probation', probation_remarks TEXT, probation_by TEXT
+  probation_end TEXT, probation_status TEXT NOT NULL DEFAULT 'on_probation', probation_remarks TEXT, probation_by TEXT, extras TEXT
 );
 CREATE TABLE IF NOT EXISTS gps_pings (
   id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id TEXT NOT NULL REFERENCES employees(id), lat REAL NOT NULL, lng REAL NOT NULL,
@@ -98,6 +98,7 @@ export function openDb(): void {
   _db.exec(SCHEMA);
   // additive migrations for databases created by an earlier version
   const cols = new Set((_db.prepare('PRAGMA table_info(employees)').all() as Row[]).map((c) => c.name));
+  if (!(_db.prepare('PRAGMA table_info(lifecycle)').all() as Row[]).some((c) => c.name === 'extras')) _db.exec('ALTER TABLE lifecycle ADD COLUMN extras TEXT');
   for (const c of ['personal_email', 'official_phone']) if (!cols.has(c)) _db.exec(`ALTER TABLE employees ADD COLUMN ${c} TEXT`);
 }
 

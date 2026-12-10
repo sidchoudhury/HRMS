@@ -3,6 +3,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import fs from 'node:fs';
 import { GoogleGenAI } from '@google/genai';
+import { erpStatus, pullFromErp } from './erp.ts';
 import { all, get, run, now, uid, tx, getSetting, setSetting, createBackup, listBackups, restoreBackup, backupPath } from './db.ts';
 import type { Row } from './db.ts';
 import { HttpError, bad, forbid, notFound, can, need, isGlobal, seesSensitive, empRow, inEmpScope, scopedEmployee, empScopeSql, redactEmployee, audit, verifyAuditChain,
@@ -34,6 +35,10 @@ api.put('/permissions', h((req, res) => {
 }));
 
 api.get('/branches', h((_req, res) => res.json(all('SELECT * FROM branches ORDER BY name'))));
+api.post('/branches', h(() => forbid('Branches are created in the ERP and synced to HRMS. They cannot be created here.')));
+api.delete('/branches/:id', h(() => forbid('Branches are managed in the ERP. They cannot be deleted here.')));
+api.get('/erp/status', h((req, res) => { need(req.user, 'settings', 'view'); res.json(erpStatus()); }));
+api.post('/erp/sync-now', h(async (req, res) => { need(req.user, 'settings', 'edit'); res.json({ result: await pullFromErp(req.user), status: erpStatus() }); }));
 api.patch('/branches/:id', h((req, res) => {
   need(req.user, 'settings', 'edit');
   const b = get('SELECT * FROM branches WHERE id = ?', String(req.params.id));
@@ -41,8 +46,9 @@ api.patch('/branches/:id', h((req, res) => {
   const lat = Number(req.body?.lat ?? b!.lat), lng = Number(req.body?.lng ?? b!.lng), radius = Math.round(Number(req.body?.geofence_m ?? b!.geofence_m));
   if (!(lat >= -90 && lat <= 90) || !(lng >= -180 && lng <= 180)) bad('Enter valid branch coordinates.');
   if (!(radius >= 50 && radius <= 5000)) bad('Geofence radius must be between 50 and 5000 metres.');
-  run('UPDATE branches SET address = ?, lat = ?, lng = ?, geofence_m = ? WHERE id = ?', str(req.body?.address ?? b!.address, 300), lat, lng, radius, b!.id);
-  audit(req.user, 'BRANCH_UPDATED', 'branch', b!.id, { address: req.body?.address, lat, lng, geofence_m: radius }, { branch: b!.id });
+  // name, code, address and status come from the ERP; only the HRMS attendance geofence is set here
+  run('UPDATE branches SET lat = ?, lng = ?, geofence_m = ? WHERE id = ?', lat, lng, radius, b!.id);
+  audit(req.user, 'BRANCH_GEOFENCE_UPDATED', 'branch', b!.id, { lat, lng, geofence_m: radius }, { branch: b!.id });
   res.json(get('SELECT * FROM branches WHERE id = ?', b!.id));
 }));
 
@@ -226,7 +232,28 @@ api.post('/users/:id/decision', h((req, res) => {
 const DOC_TYPES: Record<string, { label: string; mandatory: boolean }> = {
   aadhaar: { label: 'Aadhaar Card', mandatory: true }, pan: { label: 'PAN Card', mandatory: true }, bank: { label: 'Bank Proof (cancelled cheque / passbook)', mandatory: true },
   photo: { label: 'Passport Photograph', mandatory: false }, education: { label: 'Education Certificates', mandatory: false }, experience: { label: 'Experience / Relieving Letter', mandatory: false },
+  address_proof: { label: 'Address Proof (utility bill / rent agreement)', mandatory: false }, payslips: { label: 'Previous Employer Payslips (last 3 months)', mandatory: false },
+  offer_signed: { label: 'Signed Offer / Appointment Letter', mandatory: false }, pf_form: { label: 'PF / ESI Nomination Form (signed)', mandatory: false },
+  passport: { label: 'Passport / Driving Licence', mandatory: false }, medical: { label: 'Medical Fitness Certificate', mandatory: false },
 };
+const POLICIES: { key: string; label: string; summary: string }[] = [
+  { key: 'code_of_conduct', label: 'Code of Conduct & Workplace Discipline', summary: 'Professional behaviour, punctuality, dress code, conflict of interest and disciplinary procedure.' },
+  { key: 'posh', label: 'Prevention of Sexual Harassment (POSH) Policy', summary: 'Zero tolerance for sexual harassment; how to report to the Internal Committee and the protection given to complainants.' },
+  { key: 'attendance_leave', label: 'Attendance, Leave & Gate Pass Policy', summary: 'Shift timings, grace period, half-day rule, leave entitlement and approval, and gate pass for official movement.' },
+  { key: 'it_security', label: 'IT, Data Security & Acceptable Use Policy', summary: 'Use of company devices, email and customer data; password hygiene; no sharing of login credentials.' },
+  { key: 'confidentiality', label: 'Confidentiality & Non-Disclosure Undertaking', summary: 'Company, customer, pricing and project information must not be disclosed during or after employment.' },
+];
+const BGV_CHECKS: [string, string][] = [['identity', 'Identity check (Aadhaar / PAN)'], ['address', 'Address verification'], ['education', 'Education verification'],
+  ['employment', 'Previous employment verification'], ['reference', 'Professional reference check'], ['court', 'Police / court record check']];
+const BGV_STATUS = ['pending', 'in_progress', 'clear', 'discrepancy', 'not_required'];
+function extrasOf(employeeId: string, doj: string): Row {
+  const x: Row = JSON.parse(get('SELECT extras FROM lifecycle WHERE employee_id = ?', employeeId)?.extras || '{}');
+  return { form: x.form ?? {}, form_submitted_at: x.form_submitted_at ?? null, nominees: x.nominees ?? [], education: x.education ?? [], employment: x.employment ?? [], declarations: x.declarations ?? {},
+    acks: x.acks ?? [], bgv: BGV_CHECKS.map(([key, label]): Row => ({ status: 'pending', remarks: null, ...((x.bgv ?? []) as Row[]).find((b) => b.key === key), key, label })),
+    buddy_id: x.buddy_id ?? null, first_day: x.first_day ?? {}, target_date: x.target_date ?? addDays(doj, 7), reminders: x.reminders ?? [] };
+}
+const saveExtras = (employeeId: string, x: Row) => run('UPDATE lifecycle SET extras = ? WHERE employee_id = ?', JSON.stringify(x), employeeId);
+const nomineesOk = (n: Row[]) => n.length > 0 && Math.round(n.reduce((s, r) => s + Number(r.share || 0), 0)) === 100;
 const maskNo = (s: string | null) => (s ? '•'.repeat(Math.max(0, s.length - 4)) + s.slice(-4) : null);
 function lifecycleView(u: SessionUser, e: Row): Row {
   createLifecycle(e.id, e.doj);
@@ -236,8 +263,31 @@ function lifecycleView(u: SessionUser, e: Row): Row {
     .map((d): Row => ({ ...d, doc_number: full ? d.doc_number : maskNo(d.doc_number), label: DOC_TYPES[d.type]?.label ?? d.type }));
   const kyc = Object.entries(DOC_TYPES).filter(([, v]) => v.mandatory).map(([type, v]) => ({ type, label: v.label, status: docs.find((d) => d.type === type)?.status ?? 'missing' }));
   const b = get('SELECT name FROM branches WHERE id = ?', e.branch_id);
-  return { employee: { id: e.id, code: e.code, name: e.name, designation: e.designation, department: e.department, doj: e.doj, branch_id: e.branch_id, branch_name: b?.name, status: e.status },
-    milestones: JSON.parse(l.milestones), checklist: JSON.parse(l.checklist), onboarding_status: l.onboarding_status, onboarding_completed_at: l.onboarding_completed_at, onboarding_completed_by: l.onboarding_completed_by,
+  const x = extrasOf(e.id, e.doj);
+  const done = l.onboarding_status === 'completed';
+  const milestones: Row[] = JSON.parse(l.milestones), checklist: Row[] = JSON.parse(l.checklist);
+  const policies = POLICIES.map((p) => ({ ...p, ack: (x.acks as Row[]).find((a) => a.key === p.key) ?? null }));
+  const pending: string[] = [];
+  if (!x.form_submitted_at) pending.push('Joining form not submitted');
+  if (!nomineesOk(x.nominees)) pending.push('Nominee details incomplete (shares must total 100%)');
+  for (const k of kyc) if (k.status !== 'verified') pending.push(`${k.label}: ${k.status === 'missing' ? 'not uploaded' : k.status === 'rejected' ? 'rejected, upload again' : 'awaiting HR verification'}`);
+  const unacked = policies.filter((p) => !p.ack).length;
+  if (unacked) pending.push(`${unacked} policy acknowledgement(s) pending`);
+  if (milestones.some((m) => !m.done)) pending.push('Induction milestones incomplete');
+  if (checklist.some((m) => !m.done)) pending.push('Final HR checklist incomplete');
+  const bgvBad = (x.bgv as Row[]).filter((c) => c.status === 'discrepancy');
+  if (bgvBad.length) pending.push(`Background verification discrepancy: ${bgvBad.map((c) => c.label).join(', ')}`);
+  const units = [!!x.form_submitted_at, nomineesOk(x.nominees), ...kyc.map((k) => k.status === 'verified'), ...policies.map((p) => !!p.ack), ...milestones.map((m) => !!m.done), ...checklist.map((m) => !!m.done),
+    ...(x.bgv as Row[]).map((c) => c.status === 'clear' || c.status === 'not_required')];
+  const buddy = x.buddy_id ? empRow(x.buddy_id) : null;
+  const onboarding: Row = { progress: done ? 100 : Math.round((units.filter(Boolean).length / units.length) * 100), pending: done ? [] : pending, target_date: x.target_date,
+    overdue: !done && ist().date > x.target_date, policies, policies_done: policies.length - unacked, bgv: x.bgv, bgv_clear: (x.bgv as Row[]).filter((c) => c.status === 'clear' || c.status === 'not_required').length,
+    buddy: buddy ? { id: buddy.id, name: buddy.name, designation: buddy.designation, phone: buddy.official_phone ?? null } : null, first_day: x.first_day, reminders: x.reminders,
+    form_submitted_at: x.form_submitted_at, nominees_ok: nomineesOk(x.nominees),
+    // family, nominee and employment-history details are personal data: HR / Finance / Super Admin and the employee only
+    ...(full ? { form: x.form, nominees: x.nominees, education: x.education, employment: x.employment, declarations: x.declarations, restricted: false } : { form: null, nominees: [], education: [], employment: [], declarations: null, restricted: true }) };
+  return { ...onboarding, employee: { id: e.id, code: e.code, name: e.name, designation: e.designation, department: e.department, doj: e.doj, branch_id: e.branch_id, branch_name: b?.name, status: e.status },
+    milestones, checklist, onboarding_status: l.onboarding_status, onboarding_completed_at: l.onboarding_completed_at, onboarding_completed_by: l.onboarding_completed_by,
     documents: docs, kyc, kyc_verified: kyc.every((k) => k.status === 'verified'), doc_types: DOC_TYPES,
     provisioning: JSON.parse(l.provisioning), acknowledged_at: l.acknowledged_at, ack_name: l.ack_name, probation_end: l.probation_end, probation_status: l.probation_status, probation_remarks: l.probation_remarks, probation_by: l.probation_by,
     is_self: e.id === u.employee_id };
@@ -251,7 +301,8 @@ api.get('/lifecycle', h((req, res) => {
     const v = lifecycleView(req.user, e);
     return { employee: v.employee, onboarding_status: v.onboarding_status, kyc: v.kyc, kyc_verified: v.kyc_verified, milestones_done: v.milestones.filter((m: Row) => m.done).length, milestones_total: v.milestones.length,
       checklist_done: v.checklist.filter((m: Row) => m.done).length, checklist_total: v.checklist.length, provisioned: v.provisioning.filter((p: Row) => p.status === 'issued').length, provisioning_total: v.provisioning.length,
-      acknowledged_at: v.acknowledged_at, probation_end: v.probation_end, probation_status: v.probation_status, is_self: v.is_self };
+      acknowledged_at: v.acknowledged_at, probation_end: v.probation_end, probation_status: v.probation_status, is_self: v.is_self,
+      progress: v.progress, pending_count: v.pending.length, overdue: v.overdue, target_date: v.target_date, form_submitted: !!v.form_submitted_at, policies_done: v.policies_done, policies_total: v.policies.length, bgv_clear: v.bgv_clear, bgv_total: v.bgv.length, buddy: v.buddy?.name ?? null };
   }));
 }));
 api.get('/lifecycle/:id', h((req, res) => { lifeModule(req.user); res.json(lifecycleView(req.user, scopedEmployee(req.user, String(req.params.id)))); }));
@@ -353,9 +404,129 @@ api.post('/lifecycle/:id/complete-onboarding', h((req, res) => {
   if (missing.length) bad(`Mandatory KYC not verified: ${missing.join(', ')}.`);
   if (l.milestones.some((m: Row) => !m.done)) bad('All induction milestones must be completed first.');
   if (l.checklist.some((m: Row) => !m.done)) bad('The final HR checklist is incomplete.');
+  if (!l.form_submitted_at) bad('The employee joining form has not been submitted.');
+  if (!l.nominees_ok) bad('Nominee details are incomplete: at least one nominee with shares totalling 100% is required.');
+  if (l.policies_done < l.policies.length) bad('The employee has not acknowledged all company policies.');
+  if (l.bgv.some((c: Row) => c.status === 'discrepancy')) bad('A background verification check is marked as discrepancy. Resolve it before completing onboarding.');
   run("UPDATE lifecycle SET onboarding_status = 'completed', onboarding_completed_at = ?, onboarding_completed_by = ? WHERE employee_id = ?", now(), u.name, e.id);
   audit(u, 'ONBOARDING_COMPLETED', 'lifecycle', e.id, { employee: e.code }, { branch: e.branch_id, ip: req.ip });
   notifyEmployee(e.id, 'Onboarding completed', 'Welcome aboard! Your onboarding has been signed off by HR.', '/onboarding');
+  res.json(lifecycleView(u, e));
+}));
+
+// ── Joining form: personal & family details, nominees, education, previous employment, statutory declarations
+const cleanList = (v: unknown, keys: [string, number][], max: number): Row[] => (Array.isArray(v) ? v : []).slice(0, max)
+  .map((r: Row) => Object.fromEntries(keys.map(([k, n]) => [k, str(r?.[k], n)]))).filter((r) => Object.values(r).some(Boolean));
+api.put('/lifecycle/:id/joining-form', h((req, res) => {
+  const u = req.user;
+  const e = scopedEmployee(u, String(req.params.id));
+  const self = e.id === u.employee_id;
+  if (!self && !(can(u, 'onboarding', 'edit') && seesSensitive(u))) forbid('Only the employee or HR can fill the joining form.');
+  createLifecycle(e.id, e.doj);
+  if (get('SELECT onboarding_status s FROM lifecycle WHERE employee_id = ?', e.id)!.s === 'completed') bad('Onboarding is completed; the joining form is locked.');
+  const b: Row = req.body ?? {};
+  const f: Row = Object.fromEntries(['father_name', 'mother_name', 'marital_status', 'spouse_name', 'blood_group', 'nationality', 'emergency_name', 'emergency_relation', 'emergency_phone'].map((k) => [k, str(b.form?.[k], 120)]));
+  f.current_address = str(b.form?.current_address, 400); f.permanent_address = str(b.form?.permanent_address, 400);
+  const nominees = cleanList(b.nominees, [['name', 120], ['relation', 40], ['dob', 10], ['share', 6]], 5).map((n): Row => ({ ...n, share: Number(n.share) || 0 }));
+  const education = cleanList(b.education, [['qualification', 120], ['institute', 160], ['year', 4], ['score', 20]], 8);
+  const employment = cleanList(b.employment, [['company', 160], ['designation', 120], ['from', 10], ['to', 10], ['reason', 200]], 8);
+  const d: Row = { pf_previous_member: !!b.declarations?.pf_previous_member, previous_uan: str(b.declarations?.previous_uan, 12), previous_esi_no: str(b.declarations?.previous_esi_no, 17),
+    tax_regime: b.declarations?.tax_regime === 'old' ? 'old' : 'new', declaration_true: !!b.declarations?.declaration_true };
+  if (f.emergency_phone && !/^[6-9]\d{9}$/.test(f.emergency_phone)) bad('Emergency contact number must be a 10-digit Indian mobile number.');
+  if (d.previous_uan && !/^\d{12}$/.test(d.previous_uan)) bad('UAN must be 12 digits.');
+  for (const n of nominees) {
+    if (!n.name || !n.relation) bad('Each nominee needs a name and relationship.');
+    if (n.dob && !isDate(n.dob)) bad('Nominee date of birth is not a valid date.');
+    if (!(n.share > 0 && n.share <= 100)) bad('Each nominee share must be between 1 and 100%.');
+  }
+  for (const r of employment) if ((r.from && !isDate(r.from)) || (r.to && !isDate(r.to)) || (r.from && r.to && r.from > r.to)) bad('Previous employment dates are not valid.');
+  const submit = !!b.submit;
+  if (submit) {
+    for (const [k, label] of [['father_name', "Father's name"], ['current_address', 'Current address'], ['permanent_address', 'Permanent address'], ['emergency_name', 'Emergency contact name'], ['emergency_phone', 'Emergency contact number']]) if (!f[k]) bad(`${label} is required to submit the joining form.`);
+    if (!nomineesOk(nominees)) bad('Add at least one nominee; nominee shares must total exactly 100%.');
+    if (!education.length) bad('Add at least your highest qualification.');
+    if (d.pf_previous_member && !d.previous_uan) bad('Enter your previous UAN, or untick "previously a PF member".');
+    if (!d.declaration_true) bad('Tick the declaration to confirm the details are true and complete.');
+  }
+  const x = extrasOf(e.id, e.doj);
+  tx(() => {
+    saveExtras(e.id, { ...x, form: f, nominees, education, employment, declarations: d, form_submitted_at: submit ? now() : x.form_submitted_at, form_by: u.name });
+    if (submit) {
+      run('UPDATE employees SET address = ?, emergency_contact = ?, uan = COALESCE(NULLIF(uan, \'\'), ?), updated_at = ? WHERE id = ?', f.current_address,
+        `${f.emergency_name}${f.emergency_relation ? ` (${f.emergency_relation})` : ''} ${f.emergency_phone}`.trim(), d.previous_uan || null, now(), e.id);
+      audit(u, 'JOINING_FORM_SUBMITTED', 'lifecycle', e.id, { employee: e.code, nominees: nominees.length, education: education.length, employment: employment.length, tax_regime: d.tax_regime }, { branch: e.branch_id, ip: req.ip });
+    }
+  });
+  if (submit && self) for (const a of all("SELECT id FROM users WHERE role = 'hr' AND status = 'active'")) notifyUser(a.id, 'Joining form submitted', `${e.name} (${e.code}) submitted the joining form.`, '/onboarding');
+  res.json(lifecycleView(u, e));
+}));
+api.post('/lifecycle/:id/policies/:key', h((req, res) => {
+  const u = req.user;
+  const e = scopedEmployee(u, String(req.params.id));
+  if (e.id !== u.employee_id) forbid('Only the employee can acknowledge company policies for themselves.');
+  const p = POLICIES.find((q) => q.key === req.params.key);
+  if (!p) notFound('Policy not found');
+  createLifecycle(e.id, e.doj);
+  const x = extrasOf(e.id, e.doj);
+  if ((x.acks as Row[]).some((a) => a.key === p!.key)) bad('You have already acknowledged this policy.');
+  const name = str(req.body?.name, 120);
+  if (!req.body?.agree || name.toLowerCase() !== String(e.name).toLowerCase()) bad('Type your full name exactly as on record and tick the declaration to acknowledge.');
+  saveExtras(e.id, { ...x, acks: [...x.acks, { key: p!.key, at: now(), name }] });
+  audit(u, 'POLICY_ACKNOWLEDGED', 'lifecycle', e.id, { policy: p!.label }, { branch: e.branch_id, ip: req.ip });
+  res.json(lifecycleView(u, e));
+}));
+api.patch('/lifecycle/:id/bgv', h((req, res) => {
+  const u = req.user;
+  need(u, 'onboarding', 'approve');
+  const e = scopedEmployee(u, String(req.params.id));
+  if (e.id === u.employee_id) forbid(SELF_APPROVAL);
+  createLifecycle(e.id, e.doj);
+  const x = extrasOf(e.id, e.doj);
+  const c = (x.bgv as Row[]).find((k) => k.key === req.body?.key);
+  if (!c) bad('Unknown verification check.');
+  const status = BGV_STATUS.includes(req.body?.status) ? req.body.status : bad('Invalid status.');
+  const remarks = str(req.body?.remarks, 300);
+  if (status === 'discrepancy' && !remarks) bad('Describe the discrepancy that was found.');
+  Object.assign(c!, { status, remarks: remarks || null, at: now(), by: u.name });
+  tx(() => {
+    saveExtras(e.id, x);
+    if (status === 'discrepancy') run("UPDATE lifecycle SET onboarding_status = 'in_progress', onboarding_completed_at = NULL WHERE employee_id = ?", e.id);
+    audit(u, 'BGV_UPDATED', 'lifecycle', e.id, { check: c!.label, status, remarks }, { branch: e.branch_id, ip: req.ip });
+  });
+  res.json(lifecycleView(u, e));
+}));
+api.patch('/lifecycle/:id/plan', h((req, res) => {
+  const u = req.user;
+  need(u, 'onboarding', 'edit');
+  const e = scopedEmployee(u, String(req.params.id));
+  if (e.id === u.employee_id) forbid(SELF_APPROVAL);
+  createLifecycle(e.id, e.doj);
+  const x = extrasOf(e.id, e.doj);
+  const buddyId = str(req.body?.buddy_id) || null;
+  if (buddyId && (buddyId === e.id || !empRow(buddyId))) bad('Choose another active employee as the buddy.');
+  const target = str(req.body?.target_date, 10) || x.target_date;
+  if (!isDate(target) || target < e.doj) bad('Target completion date must be on or after the joining date.');
+  const fd: Row = { report_time: str(req.body?.first_day?.report_time, 5), venue: str(req.body?.first_day?.venue, 160), report_to: str(req.body?.first_day?.report_to, 120), notes: str(req.body?.first_day?.notes, 400) };
+  if (fd.report_time && !/^\d{2}:\d{2}$/.test(fd.report_time)) bad('Reporting time is not valid.');
+  saveExtras(e.id, { ...x, buddy_id: buddyId, target_date: target, first_day: fd });
+  audit(u, 'ONBOARDING_PLAN_UPDATED', 'lifecycle', e.id, { buddy: buddyId ? empRow(buddyId)!.name : null, target_date: target, first_day: fd }, { branch: e.branch_id });
+  if (buddyId && buddyId !== x.buddy_id) {
+    notifyEmployee(buddyId, 'You are an onboarding buddy', `Please help ${e.name} (${e.designation ?? 'new joiner'}) settle in from ${e.doj}.`, '/org-chart');
+    notifyEmployee(e.id, 'Your onboarding buddy', `${empRow(buddyId)!.name} will help you settle in. Details are in your onboarding page.`, '/onboarding');
+  }
+  res.json(lifecycleView(u, e));
+}));
+api.post('/lifecycle/:id/remind', h((req, res) => {
+  const u = req.user;
+  need(u, 'onboarding', 'edit');
+  const e = scopedEmployee(u, String(req.params.id));
+  if (e.id === u.employee_id) forbid('You cannot send a reminder to yourself.');
+  const v = lifecycleView(u, e);
+  if (!v.pending.length) bad('Nothing is pending for this employee.');
+  const x = extrasOf(e.id, e.doj);
+  saveExtras(e.id, { ...x, reminders: [...x.reminders, { at: now(), by: u.name }].slice(-20) });
+  notifyEmployee(e.id, 'Onboarding reminder from HR', `Please complete: ${v.pending.slice(0, 4).join('; ')}${v.pending.length > 4 ? '…' : ''}`, '/onboarding');
+  audit(u, 'ONBOARDING_REMINDER_SENT', 'lifecycle', e.id, { pending: v.pending.length }, { branch: e.branch_id });
   res.json(lifecycleView(u, e));
 }));
 api.patch('/lifecycle/:id/provisioning', h((req, res) => {
@@ -502,9 +673,9 @@ api.put('/settings/attendance-rules', h((req, res) => {
 api.get('/settings/company', h((_req, res) => res.json(getSetting('company', {}))));
 api.put('/settings/company', h((req, res) => {
   need(req.user, 'settings', 'edit');
-  const out: Row = {};
-  for (const k of ['name', 'legal_name', 'address', 'phone', 'email', 'website', 'gstin', 'pan', 'pf_code', 'esi_code', 'cin', 'signatory_name', 'signatory_title']) out[k] = str(req.body?.[k], 300);
-  if (!out.name) bad('Company name is required.');
+  // the company profile is owned by the ERP; only the letter signatory is an HRMS setting
+  const out: Row = { ...getSetting<Row>('company', {}) };
+  for (const k of ['signatory_name', 'signatory_title']) out[k] = str(req.body?.[k], 300);
   setSetting('company', out);
   audit(req.user, 'COMPANY_PROFILE_UPDATED', 'settings', 'company', out, { ip: req.ip });
   res.json(out);
