@@ -146,7 +146,13 @@ interface Hooks { beforeCreate?: (c: Ctx) => void; beforeUpdate?: (c: Ctx) => vo
 const nextSeq = (collection: string) => (get('SELECT count(*) c FROM records WHERE collection = ?', collection)!.c as number) + 1;
 const payHook = (c: Ctx) => { if (c.t!.key === 'pay' || c.t!.key === 'disburse') Object.assign(c.rec.data, validatePayment(c.payload), { paid_by: c.u.name }); };
 
+const uniqueName = (label: string) => (c: Ctx) => {
+  const name = String(c.rec.data.name ?? '').trim().toLowerCase();
+  if (recs(c.def.name).some((r) => r.id !== c.rec.id && String(r.data.name).trim().toLowerCase() === name)) bad(`This ${label} already exists in the master.`);
+};
 const HOOKS: Record<string, Hooks> = {
+  departments: { beforeCreate: uniqueName('department') },
+  designations: { beforeCreate: uniqueName('designation') },
   'leave-requests': {
     beforeCreate: (c) => prepareLeave(c.emp!, c.rec.data),
     beforeTransition: (c) => {

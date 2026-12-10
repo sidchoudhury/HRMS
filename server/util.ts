@@ -132,6 +132,7 @@ export function redactEmployee(u: SessionUser, e: Row): Row {
     out.monthly_gross = null;
     out.dob = e.dob ? '••••' + String(e.dob).slice(4) : null;
     out.address = null;
+    out.personal_email = null;
     out.emergency_contact = null;
     out.redacted = true;
   }

@@ -40,3 +40,25 @@
   #print-root { display: block !important; color: #000; font-size: 11pt; }
   #print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Organization chart: nested lists drawn as a top-down tree */
+.org-tree, .org-tree ul { display: flex; justify-content: center; margin: 0; padding: 0; list-style: none; }
+.org-tree ul { position: relative; padding-top: 22px; }
+.org-tree li { position: relative; display: flex; flex-direction: column; align-items: center; padding: 22px 8px 0; }
+.org-tree > li { padding-top: 0; }
+.org-tree li::before, .org-tree li::after { content: ""; position: absolute; top: 0; right: 50%; width: 50%; height: 22px; border-top: 2px solid var(--org-line); }
+.org-tree li::after { right: auto; left: 50%; border-left: 2px solid var(--org-line); }
+.org-tree li:only-child::before, .org-tree li:only-child::after { border-top: 0; }
+.org-tree li:first-child::before, .org-tree li:last-child::after { border-top: 0; }
+.org-tree li:last-child::before { border-right: 2px solid var(--org-line); border-top-right-radius: 8px; }
+.org-tree li:first-child::after { border-top-left-radius: 8px; }
+.org-tree li:only-child::before { border-right: 0; }
+.org-tree > li::before, .org-tree > li::after { display: none; }
+.org-tree ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 22px; border-left: 2px solid var(--org-line); }
+:root { --org-line: #cbd5e1; }
+.dark { --org-line: #334155; }
+/* a manager whose reports are all individual contributors: stack them to keep the chart narrow */
+.org-tree ul.org-stack { flex-direction: column; align-items: center; }
+.org-tree ul.org-stack > li { padding: 8px 0 0; }
+.org-tree ul.org-stack > li:first-child { padding-top: 0; }
+.org-tree ul.org-stack > li::before, .org-tree ul.org-stack > li::after { display: none; }

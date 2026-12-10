@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS employees (
   branch_id TEXT NOT NULL REFERENCES branches(id), manager_id TEXT REFERENCES employees(id), shift_id TEXT,
   employment_type TEXT DEFAULT 'Full-time', status TEXT NOT NULL DEFAULT 'active',
   monthly_gross REAL NOT NULL DEFAULT 0, bank_name TEXT, bank_account TEXT, ifsc TEXT, pan TEXT, aadhaar TEXT, uan TEXT, esi_no TEXT,
-  address TEXT, emergency_contact TEXT, notice_days INTEGER NOT NULL DEFAULT 30, exit_date TEXT,
+  address TEXT, emergency_contact TEXT, personal_email TEXT, official_phone TEXT, notice_days INTEGER NOT NULL DEFAULT 30, exit_date TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS users (
@@ -96,6 +96,9 @@ export function openDb(): void {
   _db = new DatabaseSync(DB_FILE);
   _db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
   _db.exec(SCHEMA);
+  // additive migrations for databases created by an earlier version
+  const cols = new Set((_db.prepare('PRAGMA table_info(employees)').all() as Row[]).map((c) => c.name));
+  for (const c of ['personal_email', 'official_phone']) if (!cols.has(c)) _db.exec(`ALTER TABLE employees ADD COLUMN ${c} TEXT`);
 }
 
 export const all = (sql: string, ...p: P[]): Row[] => _db.prepare(sql).all(...p) as Row[];

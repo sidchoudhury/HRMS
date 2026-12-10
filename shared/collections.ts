@@ -267,6 +267,15 @@ export const COLLECTIONS: CollectionDef[] = [
       { key: 'cancel', label: 'Cancel request', from: ['pending', 'approved'], to: 'cancelled', by: ['owner'], tone: 'bad' }],
   },
   {
+    name: 'departments', label: 'Department Master', singular: 'Department', module: 'masters', manageRoles: HRA,
+    fields: [t('name', 'Department name', { required: true, table: true }), t('code', 'Short code', { table: true }), ta('description', 'Description', { table: true })],
+  },
+  {
+    name: 'designations', label: 'Designation Master', singular: 'Designation', module: 'masters', manageRoles: HRA,
+    fields: [t('name', 'Designation', { required: true, table: true }), t('department', 'Department (optional)', { table: true }),
+      s('level', 'Level', ['Leadership', 'Senior Management', 'Middle Management', 'Executive', 'Associate', 'Trainee'], { table: true })],
+  },
+  {
     name: 'shifts', label: 'Shift Master', singular: 'Shift', module: 'shifts_holidays', manageRoles: HRA,
     fields: [t('name', 'Shift name', { required: true, table: true }), tm('start_time', 'Start time', { required: true, table: true }), tm('end_time', 'End time', { required: true, table: true }),
       n('grace_minutes', 'Grace period (minutes)', { table: true, max: 120 }), s('weekly_off', 'Weekly off', ['Sunday', 'Saturday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], { table: true }), c('is_default', 'Default shift')],
@@ -474,6 +483,8 @@ export const MODULES: ModuleDef[] = [
   { key: 'dashboard', label: 'Dashboard', section: 'Workspace' },
   { key: 'employees', label: 'Employees Directory', section: 'People & Talent' },
   { key: 'employee_mapping', label: 'Employee Mapping', section: 'People & Talent' },
+  { key: 'org_chart', label: 'Organization Chart', section: 'People & Talent' },
+  { key: 'masters', label: 'Department & Designation Master', section: 'People & Talent' },
   { key: 'onboarding', label: 'Onboarding', section: 'People & Talent' },
   { key: 'provisioning', label: 'Provisioning / Probation', section: 'People & Talent' },
   { key: 'recruitment', label: 'Recruitment & ATS', section: 'People & Talent' },
@@ -517,6 +528,8 @@ const M: Record<string, [string, string, string, string, string]> = {
   onboarding: ['vcea', 'vcea', 'v', '', 'vc'],
   provisioning: ['vea', 'vea', 'va', '', 'v'],
   recruitment: ['vceda', 'vceda', 'vce', '', ''],
+  org_chart: ['v', 'v', 'v', 'v', 'v'],
+  masters: ['vced', 'vced', 'v', 'v', ''],
   performance: ['vceda', 'vceda', 'vcea', 'vce', 'vce'],
   training: ['vced', 'vced', 'v', 'v', 'v'],
   letters: ['vcdx', 'vcdx', '', '', ''],

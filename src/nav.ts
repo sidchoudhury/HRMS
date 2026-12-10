@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, Network, UserPlus, PackageCheck, Briefcase, Target, GraduationCap, FileText, Contact, HardHat, Clock, CalendarDays, CalendarClock, MonitorSmartphone,
+import { GitFork, ListTree, LayoutDashboard, Users, Network, UserPlus, PackageCheck, Briefcase, Target, GraduationCap, FileText, Contact, HardHat, Clock, CalendarDays, CalendarClock, MonitorSmartphone,
   DoorOpen, Scale, Activity, MapPinned, Satellite, KanbanSquare, Zap, Laptop, IndianRupee, Wallet, Plane, Calculator, Megaphone, PartyPopper, Handshake, LifeBuoy, LogOut, BarChart3, Sparkles, ShieldCheck, Settings } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { Role } from '../shared/collections.ts';
@@ -17,6 +17,8 @@ export function buildNav(role: Role): NavSection[] {
     { title: 'People & Talent', items: [
       { group: 'Employees', label: 'Employees Directory', path: '/employees', module: 'employees', icon: Users },
       { group: 'Employees', label: 'Employee Mapping', path: '/employee-mapping', module: 'employee_mapping', icon: Network },
+      { group: 'Employees', label: 'Organization Chart', path: '/org-chart', module: 'org_chart', icon: GitFork },
+      { group: 'Employees', label: 'Department & Designation', path: '/masters', module: 'masters', icon: ListTree },
       { group: 'Employee Lifecycle', label: 'Onboarding', path: '/onboarding', module: 'onboarding', icon: UserPlus },
       { group: 'Employee Lifecycle', label: 'Provisioning / Probation', path: '/provisioning', module: 'provisioning', icon: PackageCheck },
       { group: 'Talent & Development', label: 'Recruitment & ATS', path: '/recruitment', module: 'recruitment', icon: Briefcase },

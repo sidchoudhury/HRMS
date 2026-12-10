@@ -52,7 +52,7 @@ const EMP_SELECT = `SELECT e.*, b.name AS branch_name, b.code AS branch_code, m.
 
 /** Minimal, non-sensitive directory for pickers (names only) — available to every signed-in user */
 api.get('/employees/options', h((_req, res) => {
-  res.json(all("SELECT e.id, e.code, e.name, e.designation, e.department, e.branch_id, e.status FROM employees e WHERE e.status != 'exited' ORDER BY e.name"));
+  res.json(all("SELECT e.id, e.code, e.name, e.designation, e.department, e.branch_id, e.manager_id, e.status FROM employees e WHERE e.status != 'exited' ORDER BY e.name"));
 }));
 api.get('/employees', h((req, res) => {
   need(req.user, 'employees', 'view');
@@ -75,6 +75,7 @@ function cleanEmployee(body: Row, existing?: Row): Row {
     employment_type: v('employment_type', 30) ?? 'Full-time', monthly_gross: 'monthly_gross' in body ? Number(body.monthly_gross) : existing?.monthly_gross ?? 0,
     bank_name: v('bank_name'), bank_account: v('bank_account', 20), ifsc: (v('ifsc', 11) ?? '').toUpperCase() || null, pan: (v('pan', 10) ?? '').toUpperCase() || null,
     aadhaar: (v('aadhaar', 14) ?? '').replace(/\s/g, '') || null, uan: v('uan', 12), esi_no: v('esi_no', 17), address: v('address', 400), emergency_contact: v('emergency_contact', 160),
+    personal_email: (v('personal_email') ?? '').toLowerCase() || null, official_phone: v('official_phone', 15),
     notice_days: 'notice_days' in body ? Number(body.notice_days) : existing?.notice_days ?? 30,
   };
   if (!e.name || e.name.length < 2) bad('Employee name is required.');
@@ -85,7 +86,15 @@ function cleanEmployee(body: Row, existing?: Row): Row {
   if (e.manager_id && !empRow(e.manager_id)) bad('Reporting manager not found.');
   if (existing && e.manager_id === existing.id) bad('An employee cannot report to themselves.');
   if (!Number.isFinite(e.monthly_gross) || e.monthly_gross < 0 || e.monthly_gross > 5e6) bad('Monthly gross salary must be between 0 and 50,00,000.');
-  if (e.phone && !/^[6-9]\d{9}$/.test(e.phone)) bad('Phone must be a 10-digit Indian mobile number.');
+  if (e.phone && !/^[6-9]\d{9}$/.test(e.phone)) bad('Personal mobile must be a 10-digit Indian mobile number.');
+  if (e.official_phone && !/^[6-9]\d{9}$/.test(e.official_phone)) bad('Official mobile must be a 10-digit Indian mobile number.');
+  if (e.personal_email && !EMAIL.test(e.personal_email)) bad('Personal email is not a valid email address.');
+  // department / designation must come from the masters (only checked when the value is being set or changed)
+  for (const [key, coll, label] of [['department', 'departments', 'Department'], ['designation', 'designations', 'Designation']] as const) {
+    if (!e[key] || e[key] === existing?.[key]) continue;
+    const names = recs(coll).map((r) => String(r.data.name).toLowerCase());
+    if (names.length && !names.includes(String(e[key]).toLowerCase())) bad(`${label} "${e[key]}" is not in the ${label} Master. Add it there first.`);
+  }
   if (e.pan && !PAN.test(e.pan)) bad('PAN must be in the format ABCDE1234F.');
   if (e.aadhaar && !/^\d{12}$/.test(e.aadhaar)) bad('Aadhaar must be 12 digits.');
   if (e.ifsc && !IFSC.test(e.ifsc)) bad('IFSC must be in the format ABCD0123456.');
@@ -117,6 +126,7 @@ api.post('/employees', h((req, res) => {
       bank_name, bank_account, ifsc, pan, aadhaar, uan, esi_no, address, emergency_contact, notice_days, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'probation',?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, code, e.name, e.email, e.phone, e.gender, e.dob, e.doj, e.department, e.designation, e.branch_id, e.manager_id, e.shift_id, e.employment_type, e.monthly_gross,
       e.bank_name, e.bank_account, e.ifsc, e.pan, e.aadhaar, e.uan, e.esi_no, e.address, e.emergency_contact, e.notice_days, t, t);
+    run('UPDATE employees SET personal_email = ?, official_phone = ? WHERE id = ?', e.personal_email, e.official_phone, id);
     const pw = tempPassword();
     run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,?,?,?,'active',1,?)", uid('usr'), e.email, id, role, hashPassword(pw), t);
     createLifecycle(id, e.doj);
@@ -136,7 +146,7 @@ api.patch('/employees/:id', h((req, res) => {
   if (!can(u, 'employees', 'edit')) {
     if (!self) forbid();
     // self-service: contact details only
-    for (const k of Object.keys(body)) if (!['phone', 'address', 'emergency_contact'].includes(k)) delete body[k];
+    for (const k of Object.keys(body)) if (!['phone', 'personal_email', 'address', 'emergency_contact'].includes(k)) delete body[k];
   } else if (!inEmpScope(u, cur)) forbid();
   if (self) {
     // nobody edits their own pay, role, statutory identity or reporting line
@@ -151,6 +161,7 @@ api.patch('/employees/:id', h((req, res) => {
       bank_name=?, bank_account=?, ifsc=?, pan=?, aadhaar=?, uan=?, esi_no=?, address=?, emergency_contact=?, notice_days=?, updated_at=? WHERE id=?`,
       e.name, e.email, e.phone, e.gender, e.dob, e.doj, e.department, e.designation, e.branch_id, e.manager_id, e.shift_id, e.employment_type, e.monthly_gross,
       e.bank_name, e.bank_account, e.ifsc, e.pan, e.aadhaar, e.uan, e.esi_no, e.address, e.emergency_contact, e.notice_days, now(), cur!.id);
+    run('UPDATE employees SET personal_email = ?, official_phone = ? WHERE id = ?', e.personal_email, e.official_phone, cur!.id);
     run('UPDATE users SET email = ? WHERE employee_id = ?', e.email, cur!.id);
     const changed = Object.keys(e).filter((k) => String(e[k] ?? '') !== String(cur![k] ?? ''));
     const SENSITIVE = ['monthly_gross', 'bank_account', 'pan', 'aadhaar', 'ifsc', 'uan', 'esi_no'];

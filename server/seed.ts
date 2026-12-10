@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { all, get, run, now, uid, tx, getSetting, setSetting } from './db.ts';
 import { ist, addDays, dow, istToIso, monthDays, audit } from './util.ts';
+import { recs } from './domain.ts';
 import { hashPassword, DEMO_ACCOUNTS, DEMO_DISABLED, tempPassword } from './auth.ts';
 import { ensureBalances, evaluateAttendance } from './domain.ts';
 import { createLifecycle } from './routes.ts';
@@ -102,8 +103,23 @@ function seedOnce(): void {
   audit(null, 'SYSTEM_INITIALISED', 'system', null, { branches: BRANCHES.length, employees: EMPLOYEES.length });
 }
 
+/** Department / Designation masters start from the values already used on employee records */
+function ensureMasters(): void {
+  if (getSetting<boolean>('masters_seeded', false)) return;
+  tx(() => {
+    for (const [coll, col] of [['departments', 'department'], ['designations', 'designation']] as const) {
+      if (recs(coll).length) continue;
+      for (const r of all(`SELECT DISTINCT ${col} AS name, ${coll === 'designations' ? 'min(department)' : 'NULL'} AS dept FROM employees WHERE ${col} IS NOT NULL AND ${col} != '' GROUP BY ${col} ORDER BY ${col}`)) {
+        insertRecord(COLLECTION_MAP[coll], { branch_id: null, employee_id: null, created_by: null, data: coll === 'departments' ? { name: r.name } : { name: r.name, department: r.dept } });
+      }
+    }
+    setSetting('masters_seeded', true);
+  });
+}
+
 export function bootstrap(): void {
   if (!getSetting<boolean>('seeded', false)) tx(() => { seedOnce(); setSetting('seeded', true); });
+  ensureMasters();
 
   // Demo accounts are available in dev and published builds unless DISABLE_DEMO_ACCOUNTS=true
   run("UPDATE users SET status = ? WHERE is_demo = 1 AND status IN ('active','disabled')", DEMO_DISABLED ? 'disabled' : 'active');

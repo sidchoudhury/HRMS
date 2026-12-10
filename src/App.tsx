@@ -7,6 +7,7 @@ import { Empty, Spinner } from './components/ui.tsx';
 import { ROLE_HOME } from '../shared/collections.ts';
 import Login from './pages/Login.tsx';
 import Dashboard from './pages/Dashboard.tsx';
+import { OrgChart, Masters } from './pages/OrgChart.tsx';
 import { Employees, EmployeeMapping } from './pages/Employees.tsx';
 import { Onboarding, Provisioning } from './pages/Lifecycle.tsx';
 import * as S from './pages/Simple.tsx';
@@ -40,6 +41,7 @@ function RoleDashboard() {
 
 const ROUTES: [string, string, ReactNode][] = [
   ['/employees', 'employees', <Employees />], ['/employee-mapping', 'employee_mapping', <EmployeeMapping />],
+  ['/org-chart', 'org_chart', <OrgChart />], ['/masters', 'masters', <Masters />],
   ['/onboarding', 'onboarding', <Onboarding />], ['/provisioning', 'provisioning', <Provisioning />],
   ['/recruitment', 'recruitment', <S.Recruitment />], ['/performance', 'performance', <S.Performance />], ['/training', 'training', <S.Training />],
   ['/letters', 'letters', <Letters />], ['/dossier', 'dossier', <Dossier />], ['/third-party', 'third_party', <S.ThirdParty />],

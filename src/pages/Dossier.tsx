@@ -36,7 +36,7 @@ export default function Dossier() {
           {tab === 'profile' && (
             <Card className="grid gap-x-8 gap-y-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
               {p.redacted && <p className="col-span-full flex items-center gap-2 rounded-xl bg-slate-100 p-3 text-xs font-semibold dark:bg-slate-800"><EyeOff className="size-4" />Sensitive fields (salary, bank, PAN, Aadhaar, address) are redacted on the server for your role.</p>}
-              <Info label="Mobile" value={p.phone} /><Info label="Gender" value={p.gender} /><Info label="Date of birth" value={p.redacted ? p.dob : fmtDate(p.dob)} /><Info label="Employment type" value={p.employment_type} />
+              <Info label="Personal mobile" value={p.phone} /><Info label="Official mobile" value={p.official_phone} /><Info label="Personal email" value={p.personal_email} /><Info label="Gender" value={p.gender} /><Info label="Date of birth" value={p.redacted ? p.dob : fmtDate(p.dob)} /><Info label="Employment type" value={p.employment_type} />
               <Info label="Monthly gross" value={p.monthly_gross == null ? 'Restricted' : inr(p.monthly_gross)} /><Info label="PAN" value={p.pan} /><Info label="Aadhaar" value={p.aadhaar} /><Info label="UAN (PF)" value={p.uan} />
               <Info label="Bank" value={p.bank_name} /><Info label="Account number" value={p.bank_account} /><Info label="IFSC" value={p.ifsc} /><Info label="Notice period" value={`${p.notice_days} days`} />
               <Info label="Address" value={p.address ?? (p.redacted ? 'Restricted' : '—')} /><Info label="Emergency contact" value={p.emergency_contact ?? (p.redacted ? 'Restricted' : '—')} />

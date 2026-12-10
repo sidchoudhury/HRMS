@@ -8,7 +8,7 @@ import { ROLES, ROLE_LABEL } from '../../shared/collections.ts';
 import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table } from '../components/ui.tsx';
 
 const BLANK = { name: '', email: '', phone: '', gender: '', dob: '', doj: '', department: '', designation: '', branch_id: '', manager_id: '', employment_type: 'Full-time', monthly_gross: '', role: 'employee',
-  bank_name: '', bank_account: '', ifsc: '', pan: '', aadhaar: '', uan: '', esi_no: '', address: '', emergency_contact: '', notice_days: 30 };
+  personal_email: '', official_phone: '', bank_name: '', bank_account: '', ifsc: '', pan: '', aadhaar: '', uan: '', esi_no: '', address: '', emergency_contact: '', notice_days: 30 };
 
 export function Employees() {
   const { user, can, isGlobal } = useAuth();
@@ -18,6 +18,9 @@ export function Employees() {
   const { data, loading, error, reload } = useApi<any[]>('/employees');
   const canEdit = can('employees', 'edit');
   const pending = useApi<any[]>(canEdit ? '/users/pending' : null);
+  const depts = useApi<any[]>(can('masters') ? '/departments' : null);
+  const desigs = useApi<any[]>(can('masters') ? '/designations' : null);
+  const master = (rows: any[] | null | undefined, current: string) => [...new Set([...(rows ?? []).map((r) => String(r.data.name)), ...(current ? [current] : [])])].sort((a, b) => a.localeCompare(b));
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [form, setForm] = useState<any>(null);
@@ -97,7 +100,9 @@ export function Employees() {
               <div className="grid gap-4 sm:grid-cols-3">
                 <Field label="Full name" required><input className="input" required {...bind('name')} /></Field>
                 <Field label="Official email" required><input className="input" type="email" required {...bind('email')} /></Field>
-                <Field label="Mobile"><input className="input" inputMode="numeric" maxLength={10} placeholder="10-digit" {...bind('phone')} /></Field>
+                <Field label="Official mobile number"><input className="input" inputMode="numeric" maxLength={10} placeholder="10-digit" {...bind('official_phone')} /></Field>
+                <Field label="Personal email"><input className="input" type="email" placeholder="name@example.com" {...bind('personal_email')} /></Field>
+                <Field label="Personal mobile number"><input className="input" inputMode="numeric" maxLength={10} placeholder="10-digit" {...bind('phone')} /></Field>
                 <Field label="Gender"><select className="input" {...bind('gender')}><option value="">Select…</option><option>Male</option><option>Female</option><option>Other</option></select></Field>
                 <Field label="Date of birth"><input className="input" type="date" {...bind('dob')} /></Field>
                 <Field label="Emergency contact"><input className="input" {...bind('emergency_contact')} /></Field>
@@ -108,8 +113,8 @@ export function Employees() {
                 <Field label="Date of joining" required><input className="input" type="date" required disabled={self} {...bind('doj')} /></Field>
                 <Field label="Branch" required><select className="input" required disabled={self} {...bind('branch_id')}><option value="">Select branch…</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}</select></Field>
                 <Field label="Reporting manager"><select className="input" disabled={self} {...bind('manager_id')}><option value="">None</option>{employees.filter((m) => m.id !== form.id).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.code})</option>)}</select></Field>
-                <Field label="Department"><input className="input" {...bind('department')} /></Field>
-                <Field label="Designation"><input className="input" {...bind('designation')} /></Field>
+                <Field label="Department" hint="From the Department Master"><select className="input" {...bind('department')}><option value="">Select department…</option>{master(depts.data, form.department).map((d) => <option key={d}>{d}</option>)}</select></Field>
+                <Field label="Designation" hint="From the Designation Master"><select className="input" {...bind('designation')}><option value="">Select designation…</option>{master(desigs.data, form.designation).map((d) => <option key={d}>{d}</option>)}</select></Field>
                 <Field label="Employment type"><select className="input" {...bind('employment_type')}>{['Full-time', 'Part-time', 'Contract', 'Intern'].map((o) => <option key={o}>{o}</option>)}</select></Field>
                 <Field label="Portal role" hint={user!.role !== 'super_admin' ? 'HR / Finance / Admin roles are granted by the Super Administrator.' : undefined}>
                   <select className="input" disabled={self || (form.id && !grantable.includes(form.role))} {...bind('role')}>{(grantable.includes(form.role) ? grantable : [form.role]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r as keyof typeof ROLE_LABEL]}</option>)}</select></Field>
