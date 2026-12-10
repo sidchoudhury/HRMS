@@ -1,0 +1,51 @@
+# ZKC INDIA HRMS
+
+Enterprise HRMS for ZKC INDIA — React 19 + TypeScript + Vite + Tailwind CSS v4 front end, Express API (`server.ts`) and a persistent SQLite database (`node:sqlite`).
+
+## Run
+
+Requires Node.js 22.18+ (uses `node:sqlite` and native TypeScript execution).
+
+```bash
+npm install
+npm run dev        # development: Express + Vite middleware on http://localhost:3000
+npm run build      # production client build into dist/
+npm start          # production: serves dist/ + API on port 3000
+npm run typecheck  # tsc --noEmit
+```
+
+Configuration (see `.env.example`): `PORT`, `HRMS_DATA_DIR` (default `./data`), `JWT_SECRET`, `DISABLE_DEMO_ACCOUNTS`, `ADMIN_EMAIL` / `ADMIN_PASSWORD` (bootstrap admin when demo accounts are disabled), `GEMINI_API_KEY`, `GEMINI_MODEL`.
+
+## Demo accounts
+
+| Role | Email | Password | Home |
+|---|---|---|---|
+| Super Administrator | admin@zkcindia.com | Admin@123 | /executive-dashboard |
+| HR Manager | hr@zkcindia.com | HR@123 | /hr-dashboard |
+| Manager | manager@zkcindia.com | Manager@123 | /manager-dashboard |
+| Finance Manager | finance@zkcindia.com | Finance@123 | /finance-dashboard |
+| Employee | employee@zkcindia.com | Employee@123 | /employee-dashboard |
+
+Set `DISABLE_DEMO_ACCOUNTS=true` before going live: the panel disappears and the demo logins are blocked.
+
+## Structure
+
+- `shared/collections.ts` — single source of truth for workflow collections (fields, state transitions, RBAC modules, default permission matrix), used by both server and client.
+- `server/` — `db.ts` (schema, WAL, `VACUUM INTO` backups), `auth.ts` (scrypt, JWT, refresh cookies, CSRF), `engine.ts` (generic per-resource REST + transition engine), `domain.ts` (attendance, leave, payroll, F&F rules), `routes.ts` (typed APIs), `seed.ts` (branches, sample staff).
+- `src/` — pages, the shell (`EnterpriseSidebar`, `EnterpriseHeader`), and the generic `ResourceView`.
+
+## Security model
+
+- scrypt password hashing; 15-minute signed JWT access tokens kept in memory; rotating HttpOnly `SameSite=Strict` refresh cookie, stored hashed and revocable; CSRF header + Origin check on cookie refresh.
+- RBAC enforced on the server for every request; the matrix is stored in SQLite and editable under Role Permissions.
+- Anti-self-approval: nobody — including Super Admin — can approve their own leave, expense, loan, gate pass or payroll action. Attempts return 403 and are audited.
+- Resource-level APIs under `/api/v1/*` validate ownership, branch scope, role and allowed state transition. There are no bulk-overwrite endpoints.
+- Bank account, PAN, Aadhaar and salary are redacted on the server for unauthorised roles.
+- Audit log is append-only (database triggers block update/delete) and hash-chained.
+- Salary payment is recorded only with a Manual UTR / NEFT / RTGS / Cash Receipt reference; the system never initiates a bank transfer.
+
+## Optional integrations
+
+- **Copilot and business-card OCR** need `GEMINI_API_KEY`; calls are proxied by the server and the key never reaches the browser. Without it the UI shows a "not configured" state.
+- **Email** (password reset) needs SMTP details under System Settings. Without SMTP, HR is notified in-app to issue a temporary password.
+- **Maps** load OpenStreetMap tiles, so the browser needs internet access.

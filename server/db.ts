@@ -1,0 +1,169 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export const DATA_DIR = path.resolve(process.env.HRMS_DATA_DIR || 'data');
+export const DB_FILE = path.join(DATA_DIR, 'zkc_hrms.sqlite');
+export const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+
+let _db: DatabaseSync;
+type P = string | number | null | bigint | Uint8Array;
+export type Row = Record<string, any>;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS branches (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, city TEXT, state TEXT, address TEXT,
+  lat REAL, lng REAL, geofence_m INTEGER NOT NULL DEFAULT 200, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS employees (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, phone TEXT, gender TEXT,
+  dob TEXT, doj TEXT NOT NULL, department TEXT, designation TEXT,
+  branch_id TEXT NOT NULL REFERENCES branches(id), manager_id TEXT REFERENCES employees(id), shift_id TEXT,
+  employment_type TEXT DEFAULT 'Full-time', status TEXT NOT NULL DEFAULT 'active',
+  monthly_gross REAL NOT NULL DEFAULT 0, bank_name TEXT, bank_account TEXT, ifsc TEXT, pan TEXT, aadhaar TEXT, uan TEXT, esi_no TEXT,
+  address TEXT, emergency_contact TEXT, notice_days INTEGER NOT NULL DEFAULT 30, exit_date TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, employee_id TEXT REFERENCES employees(id), role TEXT NOT NULL,
+  password_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', token_version INTEGER NOT NULL DEFAULT 0,
+  is_demo INTEGER NOT NULL DEFAULT 0, must_change INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, last_login TEXT
+);
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, token_hash TEXT NOT NULL,
+  expires_at TEXT NOT NULL, revoked_at TEXT, remember INTEGER NOT NULL DEFAULT 0, user_agent TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS password_resets (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT
+);
+CREATE TABLE IF NOT EXISTS role_permissions (role TEXT NOT NULL, module TEXT NOT NULL, actions TEXT NOT NULL, PRIMARY KEY (role, module));
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor_id TEXT, actor_name TEXT, actor_role TEXT, action TEXT NOT NULL,
+  entity TEXT NOT NULL, entity_id TEXT, branch_id TEXT, details TEXT, ip TEXT, prev_hash TEXT, hash TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_logs BEGIN SELECT RAISE(ABORT, 'audit_logs is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_logs BEGIN SELECT RAISE(ABORT, 'audit_logs is immutable'); END;
+CREATE TABLE IF NOT EXISTS attendance (
+  id TEXT PRIMARY KEY, employee_id TEXT NOT NULL REFERENCES employees(id), date TEXT NOT NULL, punch_in TEXT, punch_out TEXT,
+  status TEXT NOT NULL DEFAULT 'present', work_minutes INTEGER NOT NULL DEFAULT 0, late_minutes INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'web', in_lat REAL, in_lng REAL, out_lat REAL, out_lng REAL, note TEXT,
+  UNIQUE (employee_id, date)
+);
+CREATE TABLE IF NOT EXISTS leave_balances (
+  employee_id TEXT NOT NULL REFERENCES employees(id), year INTEGER NOT NULL, type TEXT NOT NULL, allotted REAL NOT NULL, used REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (employee_id, year, type)
+);
+CREATE TABLE IF NOT EXISTS payroll_runs (
+  id TEXT PRIMARY KEY, month TEXT NOT NULL UNIQUE, status TEXT NOT NULL, processed_by TEXT, processed_at TEXT,
+  approved_by TEXT, approved_at TEXT, remarks TEXT, totals TEXT
+);
+CREATE TABLE IF NOT EXISTS payslips (
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE, employee_id TEXT NOT NULL REFERENCES employees(id),
+  branch_id TEXT, month TEXT NOT NULL, data TEXT NOT NULL, gross REAL NOT NULL, deductions REAL NOT NULL, net REAL NOT NULL,
+  payment_status TEXT NOT NULL DEFAULT 'unpaid', payment_mode TEXT, payment_ref TEXT, payment_date TEXT, paid_by TEXT, paid_at TEXT,
+  UNIQUE (run_id, employee_id)
+);
+CREATE TABLE IF NOT EXISTS documents (
+  id TEXT PRIMARY KEY, employee_id TEXT NOT NULL REFERENCES employees(id), type TEXT NOT NULL, doc_number TEXT, file_name TEXT, mime TEXT, content BLOB,
+  status TEXT NOT NULL DEFAULT 'submitted', remarks TEXT, uploaded_by TEXT, uploaded_at TEXT, verified_by TEXT, verified_at TEXT
+);
+CREATE TABLE IF NOT EXISTS lifecycle (
+  employee_id TEXT PRIMARY KEY REFERENCES employees(id), milestones TEXT NOT NULL, checklist TEXT NOT NULL,
+  onboarding_status TEXT NOT NULL DEFAULT 'in_progress', onboarding_completed_at TEXT, onboarding_completed_by TEXT,
+  provisioning TEXT NOT NULL, acknowledged_at TEXT, ack_name TEXT,
+  probation_end TEXT, probation_status TEXT NOT NULL DEFAULT 'on_probation', probation_remarks TEXT, probation_by TEXT
+);
+CREATE TABLE IF NOT EXISTS gps_pings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id TEXT NOT NULL REFERENCES employees(id), lat REAL NOT NULL, lng REAL NOT NULL,
+  accuracy REAL, at TEXT NOT NULL, inside INTEGER
+);
+CREATE INDEX IF NOT EXISTS gps_emp_at ON gps_pings(employee_id, at);
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT, link TEXT, read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notif_user ON notifications(user_id, read);
+CREATE TABLE IF NOT EXISTS records (
+  id TEXT PRIMARY KEY, collection TEXT NOT NULL, branch_id TEXT, employee_id TEXT, status TEXT, data TEXT NOT NULL,
+  created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS records_coll ON records(collection, employee_id);
+`;
+
+export function openDb(): void {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  _db = new DatabaseSync(DB_FILE);
+  _db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+  _db.exec(SCHEMA);
+}
+
+export const all = (sql: string, ...p: P[]): Row[] => _db.prepare(sql).all(...p) as Row[];
+export const get = (sql: string, ...p: P[]): Row | undefined => _db.prepare(sql).get(...p) as Row | undefined;
+export const run = (sql: string, ...p: P[]) => _db.prepare(sql).run(...p);
+
+let depth = 0;
+export function tx<T>(fn: () => T): T {
+  if (depth > 0) return fn();
+  _db.exec('BEGIN IMMEDIATE');
+  depth++;
+  try {
+    const out = fn();
+    _db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    _db.exec('ROLLBACK');
+    throw e;
+  } finally {
+    depth--;
+  }
+}
+
+export const uid = (prefix = ''): string => (prefix ? prefix + '_' : '') + crypto.randomBytes(8).toString('hex');
+export const now = (): string => new Date().toISOString();
+
+export function getSetting<T>(key: string, fallback: T): T {
+  const r = get('SELECT value FROM settings WHERE key = ?', key);
+  return r ? (JSON.parse(r.value) as T) : fallback;
+}
+export function setSetting(key: string, value: unknown): void {
+  run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value));
+}
+
+// ───────── Backups (atomic VACUUM INTO) ─────────
+const SAFE = /^zkc_hrms_[0-9A-Za-z_-]+\.sqlite$/;
+export function backupPath(name: string): string {
+  if (!SAFE.test(name)) throw new Error('Invalid backup name');
+  return path.join(BACKUP_DIR, name);
+}
+export function createBackup(label = 'manual'): { name: string; size: number } {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const name = `zkc_hrms_${stamp}_${label.replace(/[^a-z0-9]/gi, '')}.sqlite`;
+  const file = backupPath(name);
+  _db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  return { name, size: fs.statSync(file).size };
+}
+export function listBackups(): { name: string; size: number; created_at: string }[] {
+  return fs.readdirSync(BACKUP_DIR).filter((f) => SAFE.test(f)).map((f) => {
+    const st = fs.statSync(path.join(BACKUP_DIR, f));
+    return { name: f, size: st.size, created_at: st.mtime.toISOString() };
+  }).sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+export function restoreBackup(name: string): void {
+  const file = backupPath(name);
+  if (!fs.existsSync(file)) throw new Error('Backup not found');
+  // verify the backup is a healthy HRMS database before touching the live one
+  const probe = new DatabaseSync(file, { readOnly: true });
+  try {
+    const ok = probe.prepare('PRAGMA integrity_check').get() as Row;
+    const hasUsers = probe.prepare("SELECT count(*) c FROM sqlite_master WHERE name IN ('users','employees','audit_logs')").get() as Row;
+    if (ok.integrity_check !== 'ok' || hasUsers.c !== 3) throw new Error('Backup failed integrity verification');
+  } finally {
+    probe.close();
+  }
+  createBackup('prerestore');
+  _db.close();
+  for (const ext of ['', '-wal', '-shm']) fs.rmSync(DB_FILE + ext, { force: true });
+  fs.copyFileSync(file, DB_FILE);
+  openDb();
+}
