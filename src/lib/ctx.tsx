@@ -105,7 +105,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <App.Provider value={app}>
         <Toast.Provider value={useMemo(() => ({ toast, fail }), [toast, fail])}>
           {children}
-          <div className="pointer-events-none fixed right-4 bottom-4 z-[2000] flex w-[min(92vw,380px)] flex-col gap-2">
+          <div className="pointer-events-none fixed top-4 right-4 z-[2000] sm:top-auto sm:bottom-4 flex w-[min(92vw,380px)] flex-col gap-2">
             <AnimatePresence>
               {toasts.map((t) => (
                 <motion.div key={t.id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 40 }} role="status"

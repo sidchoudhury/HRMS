@@ -53,7 +53,7 @@ if (PROD) {
     console.error('dist/ not found. Run "npm run build" before "npm start".');
     process.exit(1);
   }
-  app.use(express.static(dist, { index: false, maxAge: '7d', setHeaders: (res, file) => { if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); } }));
+  app.use(express.static(dist, { index: false, maxAge: '7d', setHeaders: (res, file) => { if (/(\.html|sw\.js|\.webmanifest)$/.test(file)) res.setHeader('Cache-Control', 'no-cache'); } }));
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
     res.setHeader('Cache-Control', 'no-cache');

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, Building2, ChevronsLeft, ChevronsRight, KeyRound, LogOut, Menu, Moon, Search, Sun, X, CheckCheck } from 'lucide-react';
+import { Smartphone, Bell, Building2, ChevronsLeft, ChevronsRight, KeyRound, LogOut, Menu, Moon, Search, Sun, X, CheckCheck } from 'lucide-react';
 import { buildNav } from '../nav.ts';
 import type { NavItem } from '../nav.ts';
 import { ROLE_LABEL } from '../../shared/collections.ts';
@@ -77,7 +77,7 @@ export function EnterpriseSidebar({ collapsed, setCollapsed, mobileOpen, closeMo
   );
 }
 
-function ChangePassword({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ChangePassword({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { applySession } = useAuth();
   const { toast, fail } = useToast();
   const [f, setF] = useState({ current: '', password: '', confirm: '' });
@@ -168,6 +168,7 @@ export function EnterpriseHeader({ onMenu }: { onMenu: () => void }) {
           {menu && (
             <div role="menu" className="card absolute top-12 right-0 z-50 w-60 p-1.5 shadow-xl">
               <div className="border-b border-slate-100 px-3 py-2 dark:border-slate-800"><p className="truncate text-sm font-bold">{user?.name}</p><p className="muted truncate text-xs">{user?.email}</p><p className="muted text-[11px]">{user?.code} · {user?.designation}</p></div>
+              <button role="menuitem" onClick={() => { setMenu(false); nav('/m'); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"><Smartphone className="size-4" />Mobile app</button>
               <button role="menuitem" onClick={() => { setMenu(false); setPw(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"><KeyRound className="size-4" />Change password</button>
               <button role="menuitem" onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"><LogOut className="size-4" />Sign out</button>
             </div>

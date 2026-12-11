@@ -26,6 +26,8 @@ import Reports from './pages/Reports.tsx';
 import Copilot from './pages/Copilot.tsx';
 import Permissions from './pages/Permissions.tsx';
 import Settings from './pages/Settings.tsx';
+import MobileApp from './mobile/MobileApp.tsx';
+import { preferMobile } from './mobile/prefer.ts';
 
 function Guard({ module, children }: { module: string; children: ReactNode }) {
   const { can } = useAuth();
@@ -35,6 +37,7 @@ function Guard({ module, children }: { module: string; children: ReactNode }) {
 function RoleDashboard() {
   const { user } = useAuth();
   const loc = useLocation();
+  if (preferMobile()) return <Navigate to="/m" replace />;
   if (loc.pathname !== ROLE_HOME[user!.role]) return <Navigate to={ROLE_HOME[user!.role]} replace />;
   return <Dashboard />;
 }
@@ -62,7 +65,8 @@ export default function App() {
   if (!user) return <Routes><Route path="/login" element={<Login />} /><Route path="*" element={<Navigate to="/login" replace state={{ from: loc.pathname }} />} /></Routes>;
   return (
     <Routes>
-      <Route path="/login" element={<Navigate to={home} replace />} />
+      <Route path="/login" element={<Navigate to={preferMobile() ? '/m' : home} replace />} />
+      <Route path="/m/*" element={<MobileApp />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to={home} replace />} />
         {Object.values(ROLE_HOME).map((p) => <Route key={p} path={p} element={<RoleDashboard />} />)}

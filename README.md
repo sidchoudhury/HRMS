@@ -44,6 +44,16 @@ Set `DISABLE_DEMO_ACCOUNTS=true` before going live: the panel disappears and the
 - Audit log is append-only (database triggers block update/delete) and hash-chained.
 - Salary payment is recorded only with a Manual UTR / NEFT / RTGS / Cash Receipt reference; the system never initiates a bank transfer.
 
+## Mobile app (for employees and approvers)
+
+The same server also serves a phone-first app at **`/m`**. It is an installable PWA (web app manifest + service worker), not a separate code base, so it uses the same login, REST APIs, RBAC and anti-self-approval rules as the desktop workspace.
+
+- **Screens:** Home (punch in/out, leave balance, quick actions, notices, holidays), My Attendance (month view + correction request), Requests (leave, gate pass, expense, travel claim, loan, helpdesk, tasks, site visit, work log, resignation), Approvals (manager / HR / finance / admin), Payslips, Notifications, Profile & settings.
+- **Landing:** on a phone-sized screen, or when launched from the home-screen icon, sign-in opens `/m`. "Open desktop site" (More tab) switches back; on desktop the profile menu has "Mobile app".
+- **Install:** needs HTTPS (or `localhost`). Android Chrome: ⋮ → *Add to Home screen*. iPhone Safari: Share → *Add to Home Screen*.
+- **Offline:** only the app shell is cached. `/api` responses are never cached, so punches and requests need a connection.
+- **Not included:** push notifications, and a Play Store / App Store package. The PWA can be wrapped later (e.g. Trusted Web Activity or Capacitor) once the server has a public HTTPS URL.
+
 ## ERP integration (Company & Branch masters)
 
 The ERP is the system of record for the company profile and the branch master. In HRMS they are view-only: branches cannot be created, renamed or deleted here (only the attendance geofence pin and radius, and the letter signatory, are HRMS settings).

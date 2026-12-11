@@ -1,5 +1,6 @@
+import { preferMobile } from '../mobile/prefer.ts';
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { CheckCircle2, Eye, EyeOff, LayoutDashboard, Lock, LogIn, Mail, MousePointerClick, RefreshCw, ShieldCheck, UserRound, IdCard, ArrowLeft } from 'lucide-react';
 import { api } from '../lib/api.ts';
@@ -14,6 +15,7 @@ export default function Login() {
   const { login } = useAuth();
   const { toast, fail } = useToast();
   const nav = useNavigate();
+  const loc = useLocation();
   const [sp] = useSearchParams();
   const resetToken = sp.get('reset');
   const [view, setView] = useState<View>(resetToken ? 'reset' : 'login');
@@ -32,7 +34,7 @@ export default function Login() {
   const go = (v: View) => { setView(v); setError(''); setNotice(''); };
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); } finally { setBusy(false); } };
 
-  const submit = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const home = await login(f.identifier.trim(), f.password, f.remember); nav(home, { replace: true }); }); };
+  const submit = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const home = await login(f.identifier.trim(), f.password, f.remember); nav(preferMobile() || String(loc.state?.from ?? '').startsWith('/m') ? '/m' : home, { replace: true }); }); };
   const signup = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const r = await api.post('/auth/signup', su); setNotice(r.message); toast('Sign-up request submitted.'); }); };
   const forgot = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const r = await api.post('/auth/forgot', { identifier: fp }); setNotice(r.message); }); };
   const reset = (e: React.FormEvent) => { e.preventDefault(); run(async () => { await api.post('/auth/reset', { token: resetToken, password: np }); toast('Password updated. Please sign in.'); nav('/login', { replace: true }); go('login'); }).catch(fail); };
