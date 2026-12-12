@@ -54,6 +54,13 @@ The same server also serves a phone-first app at **`/m`**. It is an installable 
 - **Offline:** only the app shell is cached. `/api` responses are never cached, so punches and requests need a connection.
 - **Not included:** push notifications, and a Play Store / App Store package. The PWA can be wrapped later (e.g. Trusted Web Activity or Capacitor) once the server has a public HTTPS URL.
 
+## Analytics, maps and Birthday Templates
+
+- **Live charts** — `GET /api/v1/analytics?from=&to=&branch=` computes every series from SQLite for the caller's role and branch (nothing is hardcoded): headcount by branch, department split, attendance trend, onboarding funnel, attendance compliance, leave used vs allotted, task progress, performance ratings and — for Super Admin / Finance / HR — payroll breakdown (Net, PF, ESI, PT, TDS), payroll cost by branch, expense & loan trend and salary payment status. The role dashboards show the last 30 days; **Reports → Analytics Charts** adds branch / date filters, an audited CSV export and a printable data sheet.
+- **Maps** (Leaflet + OpenStreetMap tiles; the browser needs internet access for tiles) — Live GPS Telemetry has a branch filter and a **Branch Geofences** tab; each gate pass shows its route map; Settings keeps the geofence editor.
+- **Birthday Templates** (Celebrations) — reusable birthday messages with one active default. Available only to Super Administrator, HR Manager and Manager; the API returns 403 to Finance and Employee and this cannot be changed from the permission matrix.
+- **Startup** — demo logins are re-activated with their published passwords on every start unless `DISABLE_DEMO_ACCOUNTS=true`. `JWT_SECRET` falls back to a generated secret stored beside the database; set `STRICT_JWT_SECRET=true` to refuse to start without it. When an update adds seed data to an existing database, a `VACUUM INTO` backup named `…_preupdate.sqlite` is written first.
+
 ## ERP integration (Company & Branch masters)
 
 The ERP is the system of record for the company profile and the branch master. In HRMS they are view-only: branches cannot be created, renamed or deleted here (only the attendance geofence pin and radius, and the letter signatory, are HRMS settings).

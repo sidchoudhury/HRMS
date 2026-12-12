@@ -6,6 +6,7 @@ import { fmtDate, fmtMonth, inr } from '../lib/format.ts';
 import { ROLE_LABEL } from '../../shared/collections.ts';
 import { Badge, Bar, Button, Card, CardHeader, Empty, ErrorBox, PageHeader, Spinner, Stat } from '../components/ui.tsx';
 import { PunchCard } from './Attendance.tsx';
+import { AttendanceTrendCard, BranchCostCard, BranchHeadcountCard, ComplianceCard, DepartmentDonutCard, LeaveBarsCard, MyAttendanceCard, OnboardingFunnelCard, PaymentSplitCard, PayrollBreakdownCard, PerformanceCard, SpendTrendCard, TasksCard } from '../components/Analytics.tsx';
 
 const TITLES = { super_admin: 'Executive Dashboard', hr: 'HR Dashboard', manager: 'Manager Dashboard', finance: 'Finance Dashboard', employee: 'Employee Dashboard' } as const;
 
@@ -31,6 +32,8 @@ export default function Dashboard() {
   const { user } = useAuth();
   const nav = useNavigate();
   const { data, loading, error, reload } = useApi<any>('/dashboard');
+  const an = useApi<any>('/analytics');
+  const a = an.data;
   const role = user!.role;
   if (loading && !data) return <Spinner />;
   if (error || !data) return <ErrorBox message={error ?? 'Could not load dashboard'} />;
@@ -48,15 +51,10 @@ export default function Dashboard() {
       )}
     </Card>
   );
-  const trend = org && (
-    <Card><CardHeader icon={UserCheck} title="Attendance — last 7 days" subtitle="Employees punched in per day" /><Columns data={org.trend.map((t: any) => ({ ...t, day: dayLabel(t.date) }))} valueKey="present" labelKey="day" /></Card>
-  );
-  const branchCard = org && (
-    <Card><CardHeader icon={Building2} title="Headcount by branch" /><Rows items={org.by_branch.map((b: any) => ({ label: <>{b.name} <span className="muted text-xs">({b.code})</span></>, value: b.count, n: b.count, max: org.headcount }))} /></Card>
-  );
-  const deptCard = org && (
-    <Card><CardHeader icon={Briefcase} title="Headcount by department" /><Rows items={org.by_department.sort((a: any, b: any) => b.count - a.count).map((d: any) => ({ label: d.name, value: d.count, n: d.count, max: org.headcount }))} /></Card>
-  );
+  // Live charts (30-day window, role + branch scoped). Until they load, the cards simply do not render.
+  const trend = a && <AttendanceTrendCard a={a} />;
+  const branchCard = a && <BranchHeadcountCard a={a} />;
+  const deptCard = a && <DepartmentDonutCard a={a} />;
   const payrollCard = fin && (
     <Card className="overflow-hidden">
       <CardHeader icon={IndianRupee} title="Payroll runs" subtitle="Net payable per processed month" actions={<Button size="sm" variant="secondary" onClick={() => nav('/payroll')}>Open payroll</Button>} />
@@ -103,7 +101,7 @@ export default function Dashboard() {
           <Stat label="Open helpdesk tickets" value={org.open_tickets} icon={LifeBuoy} tone="rose" onClick={() => nav('/helpdesk')} />
           <Stat label="Staff out on gate pass" value={org.active_gate_passes} icon={DoorOpen} tone="slate" onClick={() => nav('/gate-pass')} />
         </div>
-        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{trend}<div className="grid gap-4 md:grid-cols-2">{branchCard}{deptCard}</div>{payrollCard}</div><div className="space-y-4">{approvals}{myDay}{notices}</div></div>
+        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{trend}<div className="grid gap-4 md:grid-cols-2">{branchCard}{deptCard}</div>{a && <div className="grid gap-4 md:grid-cols-2"><OnboardingFunnelCard a={a} /><ComplianceCard a={a} /></div>}{a?.finance && <PayrollBreakdownCard a={a} />}{payrollCard}</div><div className="space-y-4">{approvals}{myDay}{notices}</div></div>
       </>)}
 
       {role === 'hr' && (<>
@@ -117,7 +115,7 @@ export default function Dashboard() {
           <Stat label="Leave requests pending" value={org.leave_pending} icon={CalendarDays} tone="amber" onClick={() => nav('/leave')} />
           <Stat label="Open positions" value={org.open_positions} icon={Briefcase} tone="slate" onClick={() => nav('/recruitment')} />
         </div>
-        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{trend}<div className="grid gap-4 md:grid-cols-2">{branchCard}{deptCard}</div>{payrollCard}</div><div className="space-y-4">{approvals}{myDay}{holidays}</div></div>
+        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{trend}<div className="grid gap-4 md:grid-cols-2">{branchCard}{deptCard}</div>{a && <div className="grid gap-4 md:grid-cols-2"><OnboardingFunnelCard a={a} /><ComplianceCard a={a} /></div>}{a?.org && <div className="grid gap-4 md:grid-cols-2"><LeaveBarsCard rows={a.org.leave} subtitle="Days used this year, all employees in scope" /><PerformanceCard a={a} /></div>}{payrollCard}</div><div className="space-y-4">{approvals}{myDay}{holidays}</div></div>
       </>)}
 
       {role === 'manager' && (<>
@@ -128,7 +126,7 @@ export default function Dashboard() {
           <Stat label="On leave" value={org.on_leave_today} icon={UserMinus} tone="violet" />
           <Stat label="Not punched in" value={org.not_in_today} icon={UserX} tone="rose" />
         </div>
-        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{approvals}{trend}{deptCard}</div><div className="space-y-4">{myDay}{holidays}{notices}</div></div>
+        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{approvals}{trend}{a && <ComplianceCard a={a} />}{a?.org && <div className="grid gap-4 md:grid-cols-2"><LeaveBarsCard rows={a.org.leave} title="Team leave — used vs allotted" /><TasksCard rows={a.org.tasks} title="Team task progress" /></div>}{a && <div className="grid gap-4 md:grid-cols-2">{deptCard}<PerformanceCard a={a} /></div>}</div><div className="space-y-4">{myDay}{holidays}{notices}</div></div>
       </>)}
 
       {role === 'finance' && fin && (<>
@@ -142,7 +140,7 @@ export default function Dashboard() {
           <Stat label="Travel claims open" value={inr(fin.travel_claims_open)} icon={Receipt} tone="slate" onClick={() => nav('/travel-claims')} />
           <Stat label="Vendor payments open" value={inr(fin.vendor_payments_open)} icon={Building2} tone="rose" onClick={() => nav('/third-party')} />
         </div>
-        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{payrollCard}{branchCard}</div><div className="space-y-4">{approvals}{myDay}</div></div>
+        <div className="grid gap-4 lg:grid-cols-3"><div className="space-y-4 lg:col-span-2">{a && <PayrollBreakdownCard a={a} />}{a && <div className="grid gap-4 md:grid-cols-2"><BranchCostCard a={a} /><PaymentSplitCard a={a} /></div>}{a && <SpendTrendCard a={a} />}{payrollCard}{branchCard}</div><div className="space-y-4">{approvals}{myDay}</div></div>
       </>)}
 
       {role === 'employee' && me && (<>
@@ -163,6 +161,7 @@ export default function Dashboard() {
           </div>
           {notices}
         </div>
+        {a?.me && <div className="mt-4 grid gap-4 lg:grid-cols-3"><LeaveBarsCard rows={a.me.leave} title="My leave — used vs allotted" /><TasksCard rows={a.me.tasks} title="My task progress" /><MyAttendanceCard a={a} /></div>}
       </>)}
     </>
   );

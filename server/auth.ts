@@ -43,10 +43,14 @@ let SECRET: Buffer;
 function secret(): Buffer {
   if (SECRET) return SECRET;
   if (process.env.JWT_SECRET) return (SECRET = Buffer.from(process.env.JWT_SECRET));
+  if (String(process.env.STRICT_JWT_SECRET).toLowerCase() === 'true') throw new Error('JWT_SECRET is required when STRICT_JWT_SECRET=true.');
+  // Graceful fallback: a random secret generated once and kept beside the database, so sessions survive restarts.
   const f = path.join(DATA_DIR, '.jwt_secret');
   if (!fs.existsSync(f)) fs.writeFileSync(f, crypto.randomBytes(48).toString('hex'), { mode: 0o600 });
   return (SECRET = Buffer.from(fs.readFileSync(f, 'utf8').trim()));
 }
+/** Resolve the signing secret at startup so a misconfiguration fails fast instead of at the first login */
+export const initJwtSecret = (): void => { secret(); };
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const ACCESS_TTL = 15 * 60;
 function signJwt(payload: Record<string, unknown>): string {

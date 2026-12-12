@@ -1,9 +1,9 @@
 // First-run bootstrap: canonical branch master, demo accounts, default shift, statutory holidays and starter records.
 import crypto from 'node:crypto';
-import { all, get, run, now, uid, tx, getSetting, setSetting } from './db.ts';
+import { all, get, run, now, uid, tx, getSetting, setSetting, createBackup } from './db.ts';
 import { ist, addDays, dow, istToIso, monthDays, audit } from './util.ts';
 import { recs } from './domain.ts';
-import { hashPassword, DEMO_ACCOUNTS, DEMO_DISABLED, tempPassword } from './auth.ts';
+import { hashPassword, verifyPassword, DEMO_ACCOUNTS, DEMO_DISABLED, tempPassword } from './auth.ts';
 import { ensureBalances, evaluateAttendance } from './domain.ts';
 import { createLifecycle } from './routes.ts';
 import { insertRecord } from './engine.ts';
@@ -117,12 +117,40 @@ function ensureMasters(): void {
   });
 }
 
+function ensureBirthdayTemplates(): void {
+  if (getSetting<boolean>('birthday_templates_seeded', false)) return;
+  tx(() => {
+    if (!recs('birthday-templates').length) {
+      const def = COLLECTION_MAP['birthday-templates'];
+      for (const d of [
+        { name: 'Warm wishes', style: 'Emerald', message: 'Happy Birthday, {name}! Wishing you a wonderful year ahead filled with good health, happiness and success.', is_default: true },
+        { name: 'Team celebration', style: 'Sunrise', message: 'Many happy returns of the day, {name}! The whole ZKC INDIA team is glad to have you with us. Have a fantastic birthday!', is_default: false },
+        { name: 'Formal greeting', style: 'Classic', message: 'Dear {name}, on behalf of ZKC INDIA we extend our warmest birthday greetings and best wishes for the year ahead.', is_default: false },
+      ]) insertRecord(def, { branch_id: null, employee_id: null, created_by: null, data: d });
+    }
+    setSetting('birthday_templates_seeded', true);
+  });
+}
+
 export function bootstrap(): void {
   if (!getSetting<boolean>('seeded', false)) tx(() => { seedOnce(); setSetting('seeded', true); });
+  // Existing database about to receive new seed data: take an atomic VACUUM INTO backup first.
+  if (!getSetting<boolean>('birthday_templates_seeded', false) && get('SELECT count(*) c FROM employees')!.c > 0 && getSetting<boolean>('masters_seeded', false)) {
+    try { console.log(`[bootstrap] Pre-update backup created: ${createBackup('preupdate').name}`); } catch (e) { console.warn('[bootstrap] Pre-update backup skipped:', (e as Error).message); }
+  }
   ensureMasters();
+  ensureBirthdayTemplates();
 
   // Demo accounts are available in dev and published builds unless DISABLE_DEMO_ACCOUNTS=true
-  run("UPDATE users SET status = ? WHERE is_demo = 1 AND status IN ('active','disabled')", DEMO_DISABLED ? 'disabled' : 'active');
+  // When enabled, every demo login is re-activated on startup (whatever state it was left in) with its published password and role.
+  const revived = Number(run("UPDATE users SET status = ? WHERE is_demo = 1 AND status != ?", DEMO_DISABLED ? 'disabled' : 'active', DEMO_DISABLED ? 'disabled' : 'active')?.changes ?? 0);
+  if (!DEMO_DISABLED) {
+    if (revived) console.log(`[bootstrap] Re-activated ${revived} demo account(s).`);
+    for (const d of DEMO_ACCOUNTS) {
+      const row = get('SELECT id, password_hash FROM users WHERE email = ? AND is_demo = 1', d.email);
+      if (row && !verifyPassword(d.password, row.password_hash)) run('UPDATE users SET password_hash = ?, must_change = 0 WHERE id = ?', hashPassword(d.password), row.id);
+    }
+  }
   if (DEMO_DISABLED) run('UPDATE refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE is_demo = 1)', now());
   else for (const d of DEMO_ACCOUNTS) run("UPDATE users SET role = ? WHERE email = ? AND is_demo = 1", d.role, d.email);
   if (!get("SELECT id FROM users WHERE role = 'super_admin' AND status = 'active'")) {

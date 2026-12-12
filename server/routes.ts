@@ -20,7 +20,7 @@ export const api = express.Router();
 
 // ───────── Meta / RBAC ─────────
 api.get('/meta', h((req, res) => {
-  res.json({ permissions: loadMatrix()[req.user.role], branches: all('SELECT * FROM branches WHERE active = 1 ORDER BY name'), company: getSetting('company', {}), today: ist().date });
+  res.json({ permissions: loadMatrix()[req.user.role], branches: all('SELECT * FROM branches WHERE active = 1 ORDER BY name').filter((b) => isGlobal(req.user) || b.id === req.user.branch_id), company: getSetting('company', {}), today: ist().date });
 }));
 api.get('/permissions', h((req, res) => { need(req.user, 'permissions', 'view'); res.json({ matrix: loadMatrix(), modules: MODULES, roles: ROLES }); }));
 api.put('/permissions', h((req, res) => {
@@ -1007,6 +1007,122 @@ api.get('/dashboard', h((req, res) => {
     }
   }
   res.json(out);
+}));
+
+
+// ───────── Live analytics (every series is computed from SQLite for the caller's role / branch scope) ─────────
+function buildAnalytics(u: SessionUser, q: Row): Row {
+  const { date, year } = ist();
+  let to = isDate(q.to) ? String(q.to) : date;
+  if (to > date) to = date;
+  let from = isDate(q.from) ? String(q.from) : addDays(to, -29);
+  if (from > to) from = to;
+  if (from < addDays(to, -183)) from = addDays(to, -183);
+  const out: Row = { from, to, generated_at: now(), scope: isGlobal(u) ? (typeof q.branch === 'string' && q.branch && q.branch !== 'all' ? get('SELECT name FROM branches WHERE id = ?', q.branch)?.name ?? 'All branches' : 'All branches') : u.role === 'manager' ? get('SELECT name FROM branches WHERE id = ?', u.branch_id ?? '')?.name ?? 'My branch' : 'My records' };
+  const taskOrder = ['todo', 'in_progress', 'review', 'done'];
+  const taskCounts = (rows: Row[]) => taskOrder.map((st) => ({ status: st, count: rows.filter((r) => r.status === st).length }));
+  const me = empRow(u.employee_id);
+  if (me) {
+    const att = all('SELECT status, count(*) c FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ? GROUP BY status', me.id, from, to);
+    out.me = { leave: balances(me.id, year), tasks: taskCounts(recs('tasks', 'AND employee_id = ?', me.id)), attendance: att.map((a) => ({ status: a.status, count: a.c })) };
+  }
+  if (u.role === 'employee') return out;
+
+  const sc = empScopeSql(u, 'e', q.branch);
+  const emps = all(`SELECT e.id, e.name, e.code, e.branch_id, e.department, e.status FROM employees e WHERE ${sc.sql} AND e.status != 'exited'`, ...sc.params);
+  const ids = new Set(emps.map((e) => e.id));
+  const inScope = (r: Row) => ids.has(r.employee_id);
+  const pick = isGlobal(u) && typeof q.branch === 'string' && q.branch && q.branch !== 'all' ? q.branch : null;
+  const branches = all('SELECT id, name, code FROM branches WHERE active = 1 ORDER BY name').filter((b) => (isGlobal(u) ? !pick || b.id === pick : b.id === u.branch_id));
+  const att = all('SELECT employee_id, status, date FROM attendance WHERE date BETWEEN ? AND ?', from, to).filter(inScope);
+  const days: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+  const byDate = new Map<string, Row[]>();
+  for (const a of att) (byDate.get(a.date) ?? byDate.set(a.date, []).get(a.date)!).push(a);
+  const operating = [...byDate.keys()];
+  const life = all('SELECT employee_id, onboarding_status, checklist, extras, acknowledged_at FROM lifecycle').filter(inScope);
+  const mandatory = Object.entries(DOC_TYPES).filter(([, v]) => v.mandatory).map(([k]) => k);
+  const verified = new Map<string, Set<string>>();
+  for (const d of all("SELECT employee_id, type FROM documents WHERE status = 'verified'")) (verified.get(d.employee_id) ?? verified.set(d.employee_id, new Set()).get(d.employee_id)!).add(d.type);
+  const docsDone = (l: Row) => mandatory.every((t) => verified.get(l.employee_id)?.has(t));
+  const extra = (l: Row): Row => { try { return JSON.parse(l.extras ?? '{}') ?? {}; } catch { return {}; } };
+  const policiesDone = (l: Row) => { const acks = (extra(l).acks as Row[] | undefined) ?? []; return POLICIES.every((p) => acks.some((k) => k.key === p.key)); };
+  const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
+  const compliance = (isGlobal(u) && branches.length > 1
+    ? branches.map((b) => { const es = emps.filter((e) => e.branch_id === b.id); const set = new Set(es.map((e) => e.id)); const rows = att.filter((a) => set.has(a.employee_id));
+      return { label: b.name, code: b.code, attended: rows.length, late: rows.filter((a) => a.status === 'late').length, expected: es.length * operating.length }; })
+    : emps.map((e) => { const rows = att.filter((a) => a.employee_id === e.id); return { label: e.name, code: e.code, attended: rows.length, late: rows.filter((a) => a.status === 'late').length, expected: operating.length }; }))
+    .map((c) => ({ ...c, pct: pct(c.attended, c.expected), on_time_pct: pct(c.attended - c.late, c.expected) })).sort((a, b) => b.pct - a.pct).slice(0, 12);
+  const leaveAgg = new Map<string, Row>();
+  for (const e of emps) for (const b of balances(e.id, year)) {
+    const x = leaveAgg.get(b.type) ?? leaveAgg.set(b.type, { type: b.type, label: b.label, allotted: 0, used: 0, pending: 0, available: 0 }).get(b.type)!;
+    x.allotted += b.allotted; x.used += b.used; x.pending += b.pending; x.available += b.available;
+  }
+  const reviews = recs('reviews').filter((r) => inScope(r) && ['reviewed', 'acknowledged'].includes(r.status) && Number(r.data.manager_rating) >= 1);
+  out.org = {
+    headcount: emps.length, operating_days: operating.length,
+    by_branch: branches.map((b) => ({ name: b.name, code: b.code, count: emps.filter((e) => e.branch_id === b.id).length })),
+    by_department: Object.entries(emps.reduce((m: Record<string, number>, e) => { const k = e.department || 'Unassigned'; m[k] = (m[k] ?? 0) + 1; return m; }, {})).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+    trend: days.map((d) => { const rows = byDate.get(d) ?? []; const late = rows.filter((a) => a.status === 'late').length; const half = rows.filter((a) => a.status === 'half_day').length; return { date: d, present: rows.length, on_time: rows.length - late - half, late, half_day: half }; }),
+    funnel: [
+      { stage: 'Joined', count: life.length },
+      { stage: 'Joining form submitted', count: life.filter((l) => l.onboarding_status === 'completed' || !!extra(l).form_submitted_at).length },
+      { stage: 'Mandatory documents verified', count: life.filter((l) => l.onboarding_status === 'completed' || docsDone(l)).length },
+      { stage: 'Policies acknowledged', count: life.filter((l) => l.onboarding_status === 'completed' || policiesDone(l)).length },
+      { stage: 'Onboarding completed', count: life.filter((l) => l.onboarding_status === 'completed').length },
+    ],
+    compliance, compliance_by: isGlobal(u) && branches.length > 1 ? 'branch' : 'employee',
+    leave: [...leaveAgg.values()],
+    tasks: taskCounts(recs('tasks').filter(inScope)),
+    performance: [1, 2, 3, 4, 5].map((r) => ({ rating: r, count: reviews.filter((x) => Math.round(Number(x.data.manager_rating)) === r).length })),
+  };
+
+  if (payrollWide(u)) {
+    const bf = typeof q.branch === 'string' && q.branch && q.branch !== 'all' ? q.branch : null;
+    const runs = all('SELECT id, month, status FROM payroll_runs ORDER BY month DESC LIMIT 6').reverse();
+    const part = (d: Row, re: RegExp) => (d.deductions as Row[] ?? []).filter((x) => re.test(x.label)).reduce((t, x) => t + Number(x.amount || 0), 0);
+    const slipsOf = (runId: string) => all('SELECT branch_id, gross, deductions, net, payment_status, data FROM payslips WHERE run_id = ?', runId).filter((p) => !bf || p.branch_id === bf);
+    const payroll = runs.map((r) => {
+      const t = { month: r.month, status: r.status, net: 0, pf: 0, esi: 0, pt: 0, tds: 0, other: 0, gross: 0, employees: 0 };
+      for (const p of slipsOf(r.id)) {
+        const d = JSON.parse(p.data);
+        const pf = part(d, /^Provident/i), esi = part(d, /^ESI/i), pt = part(d, /^Professional/i), tds = part(d, /^TDS/i);
+        t.net += p.net; t.gross += p.gross; t.pf += pf; t.esi += esi; t.pt += pt; t.tds += tds; t.other += Math.max(0, p.deductions - pf - esi - pt - tds); t.employees++;
+      }
+      return t;
+    });
+    const lastRun = runs.at(-1);
+    const lastSlips = lastRun ? slipsOf(lastRun.id) : [];
+    const allB = all('SELECT id, name, code FROM branches ORDER BY name');
+    const months: string[] = [];
+    for (let i = 5; i >= 0; i--) { const d = new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5, 7)) - 1 - i, 1)); months.push(d.toISOString().slice(0, 7)); }
+    const sumBy = (coll: string, st: string[], m: string) => recs(coll).filter((r) => st.includes(r.status) && String(r.created_at).slice(0, 7) === m && (!bf || r.branch_id === bf)).reduce((t, r) => t + (Number(r.data.amount) || 0), 0);
+    const settled = all("SELECT p.branch_id, p.net, p.payment_status FROM payslips p JOIN payroll_runs r ON r.id = p.run_id WHERE r.status IN ('approved','paid')").filter((p) => !bf || p.branch_id === bf);
+    out.finance = {
+      payroll, last_month: lastRun?.month ?? null,
+      branch_cost: allB.map((b) => { const ps = lastSlips.filter((p) => p.branch_id === b.id); return { name: b.name, code: b.code, gross: ps.reduce((t, p) => t + p.gross, 0), net: ps.reduce((t, p) => t + p.net, 0), employees: ps.length }; }).filter((b) => b.employees > 0),
+      spend_trend: months.map((m) => ({ month: m, expenses: sumBy('expenses', ['approved', 'paid'], m), loans: sumBy('loans', ['approved', 'disbursed', 'closed'], m) })),
+      payment_split: [{ status: 'Paid (UTR / receipt recorded)', count: settled.filter((p) => p.payment_status === 'paid').length, amount: settled.filter((p) => p.payment_status === 'paid').reduce((t, p) => t + p.net, 0) },
+        { status: 'Approved, payment pending', count: settled.filter((p) => p.payment_status !== 'paid').length, amount: settled.filter((p) => p.payment_status !== 'paid').reduce((t, p) => t + p.net, 0) }],
+    };
+  }
+  return out;
+}
+api.get('/analytics', h((req, res) => {
+  need(req.user, 'dashboard', 'view');
+  const a = buildAnalytics(req.user, req.query as Row);
+  if (req.query.format !== 'csv') { res.json(a); return; }
+  need(req.user, 'reports', 'export');
+  const rows: (string | number | null)[][] = [['Section', 'Label', 'Metric', 'Value']];
+  const push = (section: string, list: Row[] | undefined, labelKey: string) => { for (const r of list ?? []) for (const [k, v] of Object.entries(r)) if (k !== labelKey && typeof v === 'number') rows.push([section, String(r[labelKey]), k, v]); };
+  push('Headcount by branch', a.org?.by_branch, 'name'); push('Headcount by department', a.org?.by_department, 'name'); push('Attendance trend', a.org?.trend, 'date');
+  push('Onboarding funnel', a.org?.funnel, 'stage'); push('Attendance compliance', a.org?.compliance, 'label'); push('Leave balance vs used', a.org?.leave, 'type');
+  push('Tasks', a.org?.tasks, 'status'); push('Performance ratings', a.org?.performance, 'rating'); push('Payroll breakdown', a.finance?.payroll, 'month');
+  push('Branch payroll cost', a.finance?.branch_cost, 'name'); push('Expense and loan trend', a.finance?.spend_trend, 'month'); push('Salary payment status', a.finance?.payment_split, 'status');
+  audit(req.user, 'REPORT_EXPORTED', 'report', 'analytics', { rows: rows.length - 1, from: a.from, to: a.to, scope: a.scope }, { ip: req.ip });
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="HRMS_Analytics_${a.from}_to_${a.to}.csv"`);
+  res.send('﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n'));
 }));
 
 // ───────── Reports & exports ─────────

@@ -81,6 +81,8 @@ export interface CollectionDef {
   /** owner may edit / delete while in these statuses */
   ownerEditableIn?: string[];
   comments?: boolean;
+  /** company-wide records that every role in manageRoles may edit / delete (not only their creator's branch) */
+  sharedManage?: boolean;
 }
 
 type O = Partial<FieldDef>;
@@ -441,6 +443,11 @@ export const COLLECTIONS: CollectionDef[] = [
     fields: [t('title', 'Title', { required: true, table: true }), d('event_date', 'Event date', { table: true }), img('image', 'Photo', { required: true }), t('caption', 'Caption')],
   },
   {
+    name: 'birthday-templates', label: 'Birthday Templates', singular: 'Birthday Template', module: 'birthday_templates', manageRoles: MGMT, sharedManage: true,
+    fields: [t('name', 'Template name', { required: true, table: true }), s('style', 'Card style', ['Emerald', 'Sunrise', 'Royal', 'Classic'], { required: true, table: true }),
+      ta('message', 'Birthday message', { required: true, table: true, hint: 'Use {name} for the employee\'s first name.' }), c('is_default', 'Active default template', { table: true })],
+  },
+  {
     name: 'meetings', label: 'Travel & Meetings', singular: 'Meeting / Trip', module: 'travel_meetings', branchField: true,
     fields: [t('title', 'Title', { required: true, table: true }), s('type', 'Type', ['Meeting', 'Business Travel', 'Client Meeting', 'Review', 'Town Hall'], { required: true, table: true }),
       d('date', 'Date', { required: true, table: true }), tm('time', 'Time', { table: true }), t('location', 'Location / link', { table: true }), ta('attendees', 'Attendees'), ta('agenda', 'Agenda / itinerary')],
@@ -511,6 +518,7 @@ export const MODULES: ModuleDef[] = [
   { key: 'fnf', label: 'Full & Final Settlement', section: 'Payroll & Finance' },
   { key: 'announcements', label: 'Circulars & Notices', section: 'Engagement' },
   { key: 'celebrations', label: 'Celebrations & Gallery', section: 'Engagement' },
+  { key: 'birthday_templates', label: 'Birthday Templates', section: 'Engagement' },
   { key: 'travel_meetings', label: 'Travel & Meetings', section: 'Engagement' },
   { key: 'helpdesk', label: 'Helpdesk & Grievance', section: 'Support & Exit' },
   { key: 'exit', label: 'Resignation & Exit', section: 'Support & Exit' },
@@ -553,6 +561,7 @@ const M: Record<string, [string, string, string, string, string]> = {
   fnf: ['veax', 'vc', '', 'vcex', ''],
   announcements: ['vced', 'vced', 'vce', 'v', 'v'],
   celebrations: ['vced', 'vced', 'v', 'v', 'v'],
+  birthday_templates: ['vced', 'vced', 'vced', '', ''],
   travel_meetings: ['vced', 'vced', 'vced', 'vc', 'vc'],
   helpdesk: ['vceda', 'vceda', 'vc', 'vc', 'vc'],
   exit: ['vcea', 'vcea', 'vca', 'vce', 'vc'],

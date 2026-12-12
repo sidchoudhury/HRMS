@@ -3,7 +3,10 @@ import { BarChart3, Download, FileSpreadsheet, Play } from 'lucide-react';
 import { api, downloadFile } from '../lib/api.ts';
 import { useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDateTime } from '../lib/format.ts';
-import { Button, Card, CardHeader, Empty, Field, PageHeader, PrintButton, Printable } from '../components/ui.tsx';
+import { Button, Card, CardHeader, Empty, ErrorBox, Field, PageHeader, PrintButton, Printable, Spinner, Tabs } from '../components/ui.tsx';
+import { useApi } from '../lib/ctx.tsx';
+import { AnalyticsGrid } from '../components/Analytics.tsx';
+import { addDays, fmtDate, titleCase } from '../lib/format.ts';
 
 const TYPES = [
   { key: 'employees', label: 'Employee Master (HR)', range: false, roles: null },
@@ -25,6 +28,7 @@ export default function Reports() {
   const [month, setMonth] = useState(today.slice(0, 7));
   const [rep, setRep] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<'reports' | 'analytics'>('reports');
   const cur = types.find((t) => t.key === type)!;
   const params = { ...(cur.range ? { from, to } : {}), ...('month' in cur ? { month } : {}) };
   const runIt = async () => { setBusy(true); try { setRep(await api.get(`/reports/${type}`, params)); } catch (e) { setRep(null); fail(e); } finally { setBusy(false); } };
@@ -32,6 +36,8 @@ export default function Reports() {
   return (
     <>
       <PageHeader title="Reports & Export Manager" icon={BarChart3} subtitle="HR, attendance, leave and payroll reports — preview, export to CSV or print. Data is scoped to your role and branch." />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'reports', label: 'Reports & Registers' }, { key: 'analytics', label: 'Analytics Charts' }]} />
+      {tab === 'analytics' ? <AnalyticsPanel /> : <>
       <Card className="mb-4">
         <div className="flex flex-wrap items-end gap-3 p-5">
           <Field label="Report" className="min-w-56"><select className="input" value={type} onChange={(e) => { setType(e.target.value); setRep(null); }}>{types.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></Field>
@@ -60,6 +66,67 @@ export default function Reports() {
           </div>
         )}
       </Card>
+      </>}
+    </>
+  );
+}
+
+/** Live charts with branch / date filters, CSV export (audited on the server) and a printable data sheet. */
+function AnalyticsPanel() {
+  const { user, can, isGlobal } = useAuth();
+  const { today, branches, branch, company } = useApp();
+  const { fail, toast } = useToast();
+  const [from, setFrom] = useState(addDays(today, -29));
+  const [to, setTo] = useState(today);
+  const [br, setBr] = useState(branch);
+  const params = { from, to, branch: isGlobal ? br : undefined };
+  const { data: a, loading, error } = useApi<any>('/analytics', params, [from, to, br]);
+  const csv = async () => { try { await downloadFile('/analytics', `HRMS_Analytics_${from}_to_${to}.csv`, { ...params, format: 'csv' }); toast('CSV exported. The export is recorded in the audit trail.'); } catch (e) { fail(e); } };
+  const sheets: [string, any[] | undefined, string][] = a ? [['Headcount by branch', a.org?.by_branch, 'name'], ['Headcount by department', a.org?.by_department, 'name'], ['Onboarding funnel', a.org?.funnel, 'stage'],
+    ['Attendance compliance', a.org?.compliance, 'label'], ['Leave used vs allotted', a.org?.leave, 'type'], ['Tasks by status', a.org?.tasks, 'status'], ['Performance ratings', a.org?.performance, 'rating'],
+    ['Payroll breakdown (₹)', a.finance?.payroll, 'month'], ['Payroll cost by branch (₹)', a.finance?.branch_cost, 'name'], ['Expense & loan trend (₹)', a.finance?.spend_trend, 'month'], ['Salary payment status', a.finance?.payment_split, 'status'],
+    ['Attendance trend', a.org?.trend, 'date']] : [];
+  return (
+    <>
+      <Card className="mb-4">
+        <div className="flex flex-wrap items-end gap-3 p-5">
+          {isGlobal ? <Field label="Branch" className="min-w-56"><select data-testid="analytics-branch-filter" className="input" value={br} onChange={(e) => setBr(e.target.value)}><option value="all">All branches</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}</select></Field>
+            : <div className="muted pb-2 text-xs">Branch: <b>{branches.find((b) => b.id === user!.branch_id)?.name ?? 'My branch'}</b></div>}
+          <Field label="From"><input data-testid="analytics-from" type="date" className="input" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
+          <Field label="To"><input data-testid="analytics-to" type="date" className="input" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value)} /></Field>
+          <div className="flex gap-1.5 pb-0.5">{[7, 30, 90].map((n) => <Button key={n} size="sm" variant="ghost" onClick={() => { setTo(today); setFrom(addDays(today, -(n - 1))); }}>{n} days</Button>)}</div>
+          <span className="flex-1" />
+          {a && can('reports', 'export') && <Button variant="secondary" icon={Download} onClick={csv}>Export CSV</Button>}
+          {a && <PrintButton label="Print data sheet" />}
+        </div>
+      </Card>
+      {loading && !a ? <Spinner /> : error || !a ? <ErrorBox message={error ?? 'Could not load analytics'} /> : (
+        <>
+          <AnalyticsGrid a={a} />
+          <Card className="mt-4 overflow-hidden">
+            <CardHeader icon={FileSpreadsheet} title="Data sheet (printable)" subtitle={`The figures behind the charts · ${fmtDate(a.from)} – ${fmtDate(a.to)} · ${a.scope}`} />
+            <div className="p-3">
+              <Printable active>
+                <div className="bg-white p-3 text-black">
+                  <div className="mb-2 flex items-end justify-between border-b-2 border-emerald-700 pb-1.5"><div><p className="text-base font-extrabold text-emerald-800">{company.name || 'ZKC INDIA'}</p><p className="text-sm font-bold">HRMS Analytics — {a.scope}</p></div><p className="text-[10px] text-slate-600">{fmtDate(a.from)} – {fmtDate(a.to)} · generated {fmtDateTime(a.generated_at)} by {user!.name}</p></div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                    {sheets.filter(([, rows]) => rows?.length).map(([title, rows, key]) => {
+                      const cols = Object.keys(rows![0]).filter((k) => k !== key && typeof rows![0][k] === 'number');
+                      return (
+                        <table key={title} className={`w-full border-collapse self-start text-[10.5px] ${title === 'Attendance trend' ? 'col-span-2' : ''}`}>
+                          <caption className="pb-0.5 text-left text-[11px] font-bold">{title}</caption>
+                          <thead><tr className="bg-emerald-50"><th className="border border-slate-300 px-1.5 py-1 text-left">{titleCase(key)}</th>{cols.map((c) => <th key={c} className="border border-slate-300 px-1.5 py-1 text-right">{titleCase(c)}</th>)}</tr></thead>
+                          <tbody>{rows!.map((r, i) => <tr key={i}><td className="border border-slate-200 px-1.5 py-0.5">{String(r[key])}</td>{cols.map((c) => <td key={c} className="border border-slate-200 px-1.5 py-0.5 text-right tabular-nums">{Number(r[c]).toLocaleString('en-IN')}</td>)}</tr>)}</tbody>
+                        </table>
+                      );
+                    })}
+                  </div>
+                </div>
+              </Printable>
+            </div>
+          </Card>
+        </>
+      )}
     </>
   );
 }

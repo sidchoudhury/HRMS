@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { openDb, DB_FILE } from './server/db.ts';
 import { HttpError } from './server/util.ts';
-import { authRouter, requireAuth, DEMO_DISABLED } from './server/auth.ts';
+import { authRouter, requireAuth, DEMO_DISABLED, initJwtSecret } from './server/auth.ts';
 import { engineRouter } from './server/engine.ts';
 import { api } from './server/routes.ts';
 import { erpRouter } from './server/erp.ts';
@@ -16,6 +16,8 @@ const PROD = process.env.NODE_ENV === 'production';
 const ROOT = import.meta.dirname;
 
 openDb();
+try { initJwtSecret(); } catch (e) { console.error((e as Error).message); process.exit(1); }
+if (!process.env.JWT_SECRET) console.warn('JWT_SECRET is not set — using a generated secret stored beside the database. Set JWT_SECRET in production.');
 bootstrap();
 
 const app = express();

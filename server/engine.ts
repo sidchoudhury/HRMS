@@ -92,11 +92,13 @@ function canEdit(u: SessionUser, def: CollectionDef, r: Rec): boolean {
   if (hasApproval(def)) return isMine(u, r) && r.status === def.initial && can(u, def.module, 'create');
   if (isOwner(u, r) && def.ownerEditableIn?.includes(r.status)) return true;
   if (!def.initial && !def.manageRoles && r.created_by === u.id) return true;
+  if (def.sharedManage) return can(u, def.module, 'edit') && roleMayManage(u, def);
   return can(u, def.module, 'edit') && roleMayManage(u, def) && inActScope(u, r);
 }
 function canDelete(u: SessionUser, def: CollectionDef, r: Rec): boolean {
   if (hasApproval(def)) return isMine(u, r) && r.status === def.initial;
   if (isMine(u, r) && (!def.initial || r.status === def.initial) && (!def.manageRoles || roleMayManage(u, def))) return true;
+  if (def.sharedManage) return can(u, def.module, 'delete') && roleMayManage(u, def);
   return can(u, def.module, 'delete') && roleMayManage(u, def) && inActScope(u, r);
 }
 /** returns 'ok' | 'self' | 'no' */
@@ -152,6 +154,13 @@ const uniqueName = (label: string) => (c: Ctx) => {
 };
 const HOOKS: Record<string, Hooks> = {
   departments: { beforeCreate: uniqueName('department') },
+  'birthday-templates': {
+    beforeCreate: uniqueName('birthday template'),
+    afterSave: (c) => {
+      if (!c.rec.data.is_default) return;
+      for (const s of recs('birthday-templates')) if (s.id !== c.rec.id && s.data.is_default) run('UPDATE records SET data = ? WHERE id = ?', JSON.stringify({ ...s.data, is_default: false }), s.id);
+    },
+  },
   designations: { beforeCreate: uniqueName('designation') },
   'leave-requests': {
     beforeCreate: (c) => prepareLeave(c.emp!, c.rec.data),

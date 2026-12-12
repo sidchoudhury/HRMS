@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Cake, Award, PartyPopper, Send, Trash2, ImagePlus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Cake, Award, PartyPopper, Send, ImagePlus, Sparkles } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApi, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate } from '../lib/format.ts';
@@ -30,24 +30,62 @@ function GreetingCard({ c, tpl, message }: { c: any; tpl: (typeof TEMPLATES)[num
   );
 }
 
+/** Birthday Templates are restricted to Super Administrator, HR Manager and Manager (also enforced by the API). */
+const TEMPLATE_ROLES = ['super_admin', 'hr', 'manager'];
+const fill = (message: string, name: string) => message.replaceAll('{name}', name.split(' ')[0]);
+
+function BirthdayTemplatesPanel({ onChanged }: { onChanged: () => void }) {
+  const { user } = useAuth();
+  if (!TEMPLATE_ROLES.includes(user!.role)) return null;
+  return (
+    <div data-testid="birthday-templates-panel">
+      <ResourceView collection="birthday-templates" title="Birthday Templates" subtitle="Reusable birthday messages. The active default pre-fills every birthday wish; {name} becomes the employee's first name." createLabel="New Template" onChanged={onChanged} />
+    </div>
+  );
+}
+
 export default function Celebrations() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const { toast, fail } = useToast();
-  const [tab, setTab] = useState<'up' | 'gallery'>('up');
+  const canManageTemplates = TEMPLATE_ROLES.includes(user!.role);
+  const [primarySection, setPrimarySection] = useState<'calendar' | 'templates' | 'gallery'>('calendar');
+  // An unauthorised role can never stay on (or be switched to) the templates section.
+  useEffect(() => { if (primarySection === 'templates' && !canManageTemplates) setPrimarySection('calendar'); }, [primarySection, canManageTemplates]);
+  const tab = primarySection === 'templates' && !canManageTemplates ? 'calendar' : primarySection;
   const { data, loading } = useApi<any[]>('/celebrations');
   const gallery = useApi<Rec[]>(tab === 'gallery' ? '/gallery' : null);
+  const templates = useApi<Rec[]>(canManageTemplates ? '/birthday-templates' : null);
+  const tplList = canManageTemplates ? templates.data ?? [] : [];
+  const defaultTpl = tplList.find((t) => t.data.is_default) ?? null;
   const [card, setCard] = useState<any>(null);
   const [tpl, setTpl] = useState(TEMPLATES[0]);
   const [msg, setMsg] = useState('');
   const [manage, setManage] = useState(false);
-  const open = (c: any) => { setCard(c); setMsg(c.type === 'birthday' ? 'Wishing you a wonderful year ahead filled with good health, happiness and success!' : 'Thank you for your dedication and the difference you make every day. Here’s to many more years together!'); };
+  const applyTemplate = (t: Rec, c: any) => { setMsg(fill(t.data.message, c.name)); setTpl(TEMPLATES.find((x) => x.label === t.data.style) ?? TEMPLATES[0]); };
+  const open = (c: any) => {
+    setCard(c);
+    if (c.type === 'birthday' && defaultTpl) applyTemplate(defaultTpl, c);
+    else setMsg(c.type === 'birthday' ? 'Wishing you a wonderful year ahead filled with good health, happiness and success!' : 'Thank you for your dedication and the difference you make every day. Here’s to many more years together!');
+  };
   const wish = async () => { try { await api.post('/celebrations/wish', { employee_id: card.employee_id, message: msg }); toast(`Wish sent to ${card.name}.`); } catch (e) { fail(e); } };
   const when = (n: number) => (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`);
   return (
     <>
-      <PageHeader title="Celebrations & Gallery" icon={PartyPopper} subtitle="Birthdays and work anniversaries from the employee master, greeting-card previews and the event gallery." />
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'up', label: 'Birthdays & Anniversaries' }, { key: 'gallery', label: 'Gallery' }]} />
-      {tab === 'up' && (
+      <PageHeader title="Celebrations & Gallery" icon={PartyPopper} subtitle={`Birthdays and work anniversaries from the employee master, greeting-card previews${canManageTemplates ? ', birthday templates' : ''} and the event gallery.`} />
+      <div className="mb-4 flex gap-1 overflow-x-auto rounded-xl bg-slate-200/70 p-1 dark:bg-slate-800" role="tablist">
+        {([['calendar', 'Birthdays & Anniversaries', 'view-switch-birthdays'], ...(canManageTemplates ? [['templates', 'Birthday Templates', 'view-switch-birthday-templates']] : []), ['gallery', 'Gallery', 'view-switch-gallery']] as [typeof primarySection, string, string][]).map(([k, label, id]) => (
+          <button key={k} role="tab" aria-selected={tab === k} data-testid={id} onClick={() => setPrimarySection(k)} className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold whitespace-nowrap transition ${tab === k ? 'bg-white text-emerald-700 shadow-sm dark:bg-slate-950 dark:text-emerald-400' : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'}`}>{label}</button>
+        ))}
+      </div>
+      {tab === 'calendar' && canManageTemplates && defaultTpl && (
+        <div data-testid="active-birthday-template-banner" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm dark:border-emerald-900 dark:bg-emerald-950/60">
+          <Sparkles className="size-4 shrink-0 text-emerald-600" />
+          <div className="min-w-0 flex-1"><p className="font-bold text-emerald-900 dark:text-emerald-200">Active default birthday template: {defaultTpl.data.name}</p><p className="truncate text-xs text-emerald-800 dark:text-emerald-300">{defaultTpl.data.message}</p></div>
+          <Button size="sm" variant="secondary" onClick={() => setPrimarySection('templates')}>Manage templates</Button>
+        </div>
+      )}
+      {tab === 'templates' && canManageTemplates && <BirthdayTemplatesPanel onChanged={templates.reload} />}
+      {tab === 'calendar' && (
         <Card className="overflow-hidden">
           <CardHeader title="Next 60 days" subtitle={`${data?.length ?? 0} celebration(s)`} />
           {loading && !data ? <Spinner /> : !data?.length ? <Empty icon={Cake} title="No celebrations in the next 60 days" /> : (
@@ -79,6 +117,10 @@ export default function Celebrations() {
           <div className="space-y-4">
             <Printable active><div className="p-3"><GreetingCard c={card} tpl={tpl} message={msg} /></div></Printable>
             <div className="flex flex-wrap items-center gap-2"><span className="label !mb-0">Template</span>{TEMPLATES.map((t) => <button key={t.key} onClick={() => setTpl(t)} style={{ background: t.bg, color: t.fg }} className={`rounded-lg px-3 py-1.5 text-xs font-bold ${tpl.key === t.key ? 'ring-2 ring-emerald-500 ring-offset-2 dark:ring-offset-slate-900' : 'border border-slate-200'}`}>{t.label}</button>)}</div>
+            {canManageTemplates && card.type === 'birthday' && tplList.length > 0 && (
+              <Field label="Quick-fill from Birthday Template"><select data-testid="birthday-template-quickfill" className="input" defaultValue="" onChange={(e) => { const t = tplList.find((x) => x.id === e.target.value); if (t) applyTemplate(t, card); }}>
+                <option value="">Choose a template…</option>{tplList.map((t) => <option key={t.id} value={t.id}>{t.data.name}{t.data.is_default ? ' (default)' : ''}</option>)}</select></Field>
+            )}
             <Field label="Message"><textarea className="input" rows={3} maxLength={280} value={msg} onChange={(e) => setMsg(e.target.value)} /></Field>
           </div>
         )}

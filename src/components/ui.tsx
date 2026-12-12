@@ -26,7 +26,7 @@ export function Button({ variant = 'primary', size = 'md', icon: I, loading, chi
   );
 }
 
-export const Card = ({ children, className = '' }: { children: ReactNode; className?: string }) => <div className={`card ${className}`}>{children}</div>;
+export const Card = ({ children, className = '', ...rest }: { children: ReactNode; className?: string; 'data-testid'?: string }) => <div {...rest} className={`card ${className}`}>{children}</div>;
 export function CardHeader({ title, subtitle, actions, icon: I }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; icon?: Icon }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">

@@ -63,6 +63,8 @@ export function loadMatrix(): PermissionMatrix {
   m.super_admin.permissions = ['view', 'edit'];
   m.super_admin.settings = ['view', 'edit'];
   m.super_admin.dashboard = ['view'];
+  // Birthday Templates are restricted to Super Administrator, HR Manager and Manager — not configurable
+  for (const r of ROLES) m[r].birthday_templates = ['super_admin', 'hr', 'manager'].includes(r) ? ['view', 'create', 'edit', 'delete'] : [];
   matrixCache = m;
   return m;
 }

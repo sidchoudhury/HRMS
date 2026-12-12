@@ -62,3 +62,7 @@
 .org-tree ul.org-stack > li { padding: 8px 0 0; }
 .org-tree ul.org-stack > li:first-child { padding-top: 0; }
 .org-tree ul.org-stack > li::before, .org-tree ul.org-stack > li::after { display: none; }
+
+/* Chart palette — categorical order is fixed (validated for colour-vision separation on both surfaces) */
+:root { --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600; --c5: #ee7fac; --c-grid: #e7e7e7; --c-axis: #c2c2c2; --c-track: #eef2f6; --c-surface: #ffffff; }
+.dark { --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; --c5: #e24d8b; --c-grid: #26303f; --c-axis: #475569; --c-track: #1e293b; --c-surface: #0f172a; }
