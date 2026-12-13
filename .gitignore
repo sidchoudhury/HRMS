@@ -4,3 +4,4 @@ data
 .env
 indo-hrms-source.zip
 dist-artifact
+.vercel

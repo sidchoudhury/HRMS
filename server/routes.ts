@@ -45,6 +45,10 @@ api.get('/banks', h((req, res) => {
   const full = req.user.role === 'super_admin' || req.user.role === 'finance';
   res.json(all('SELECT * FROM banks ORDER BY active DESC, name').map((b) => ({ ...b, account_no: b.account_no ? (full ? b.account_no : '•'.repeat(Math.max(0, String(b.account_no).length - 4)) + String(b.account_no).slice(-4)) : '' })));
 }));
+api.get('/companies', h((req, res) => {
+  need(req.user, 'settings', 'view');
+  res.json(all('SELECT c.*, (SELECT COUNT(*) FROM branches b WHERE b.company = c.name AND b.active = 1) AS branches FROM companies c ORDER BY c.active DESC, c.name'));
+}));
 /** when the ERP has sent a bank master, an employee's bank must be chosen from it */
 function checkBank(name: unknown, previous?: unknown): void {
   if (!name || name === previous) return;

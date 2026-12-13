@@ -103,3 +103,14 @@ Every sync is written to the audit trail. Until the first sync, HRMS shows the t
 - **Copilot and business-card OCR** need `GEMINI_API_KEY`; calls are proxied by the server and the key never reaches the browser. Without it the UI shows a "not configured" state.
 - **Email** (password reset) needs SMTP details under System Settings. Without SMTP, HR is notified in-app to issue a temporary password.
 - **Maps** load OpenStreetMap tiles, so the browser needs internet access.
+
+## Running on Vercel next to the ERP (shared Postgres)
+
+INDO HRMS can run in the same Vercel team and on the same Postgres database as the ERP, so both systems share one environment.
+
+- `npm run build:vercel` produces a Vercel Build Output (static app + one Node 22 function, `server/vercel.ts`). `vercel.json` already points the build at it.
+- Set `DATABASE_URL` (or `POSTGRES_URL`) to the ERP's database – in Vercel: **Storage → the ERP database → Connect Project → the HRMS project**. Set `ADMIN_PASSWORD` for the first administrator sign-in (it must be changed at first login).
+- The HRMS keeps its own data in three tables it creates itself (`hrms_db`, `hrms_meta`, `hrms_backup`). It never writes to ERP tables.
+- Company, Branch and Bank masters are read straight from the ERP's records in the shared database (`erp_kv`: `d/branches/*`, `d/banks/*`, `m/settings/companies`) – about once a minute, or immediately with **Settings → Sync now**. They stay view-only in the HRMS.
+- The HRMS engine is unchanged: its SQLite database is stored as one versioned, compressed snapshot in Postgres. Every change is saved inside a database lock before the response is sent, so several function instances stay consistent. Backups (**Settings → Backup & Restore**) are kept in `hrms_backup` (latest 15).
+- This design suits an HR system for hundreds of employees. Very heavy simultaneous use (many writes per second) would call for a move to native Postgres tables.

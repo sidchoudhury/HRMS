@@ -8,6 +8,8 @@ export const DB_FILE = path.join(DATA_DIR, 'zkc_hrms.sqlite');
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
 let _db: DatabaseSync;
+/** bumped whenever the database file itself is replaced (restore / cloud reload), so callers can tell the connection changed */
+export let dbGeneration = 0;
 type P = string | number | null | bigint | Uint8Array;
 export type Row = Record<string, any>;
 
@@ -15,6 +17,9 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS branches (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, city TEXT, state TEXT, address TEXT,
   lat REAL, lng REAL, geofence_m INTEGER NOT NULL DEFAULT 200, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS companies (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS banks (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, branch_name TEXT, ifsc TEXT, account_no TEXT,
@@ -98,12 +103,26 @@ CREATE INDEX IF NOT EXISTS records_coll ON records(collection, employee_id);
 export function openDb(): void {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   _db = new DatabaseSync(DB_FILE);
-  _db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+  // HRMS_JOURNAL=delete keeps everything in the one database file (used by the cloud runtime, which stores that file in Postgres)
+  const journal = String(process.env.HRMS_JOURNAL).toLowerCase() === 'delete' ? 'DELETE' : 'WAL';
+  _db.exec(`PRAGMA journal_mode = ${journal}; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;`);
+  dbGeneration++;
   _db.exec(SCHEMA);
   // additive migrations for databases created by an earlier version
   const cols = new Set((_db.prepare('PRAGMA table_info(employees)').all() as Row[]).map((c) => c.name));
   if (!(_db.prepare('PRAGMA table_info(lifecycle)').all() as Row[]).some((c) => c.name === 'extras')) _db.exec('ALTER TABLE lifecycle ADD COLUMN extras TEXT');
   for (const c of ['personal_email', 'official_phone']) if (!cols.has(c)) _db.exec(`ALTER TABLE employees ADD COLUMN ${c} TEXT`);
+  if (!(_db.prepare('PRAGMA table_info(branches)').all() as Row[]).some((c) => c.name === 'company')) _db.exec('ALTER TABLE branches ADD COLUMN company TEXT');
+}
+/** number of rows changed on this connection so far */
+export const totalChanges = (): number => Number((_db.prepare('SELECT total_changes() c').get() as Row).c);
+/** close the connection, let the caller swap the database file, then open it again */
+export function replaceDbFile(write: (file: string) => void): void {
+  try { _db?.close(); } catch { /* not open */ }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  for (const ext of ['', '-wal', '-shm', '-journal']) fs.rmSync(DB_FILE + ext, { force: true });
+  write(DB_FILE);
+  openDb();
 }
 
 export const all = (sql: string, ...p: P[]): Row[] => _db.prepare(sql).all(...p) as Row[];

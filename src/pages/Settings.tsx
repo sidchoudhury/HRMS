@@ -106,6 +106,18 @@ function Smtp() {
   );
 }
 
+function CompanyList() {
+  const { data } = useApi<any[]>('/companies');
+  if (!data?.length) return null;
+  return (
+    <Card className="mt-4 overflow-hidden" data-testid="company-list"><CardHeader icon={Landmark} title="Companies in the ERP" subtitle="Synced from the ERP — view only." actions={<Badge tone="neutral" label="Managed in ERP" />} />
+      <Table head={['Code', 'Company', 'Active branches', 'Status']}>{data.map((c) => (
+        <tr key={c.id}><td className="td font-mono text-xs">{c.code}</td><td className="td font-semibold">{c.name}</td><td className="td">{c.branches}</td>
+          <td className="td"><Badge tone={c.active ? 'good' : 'neutral'} label={c.active ? 'Active' : 'Inactive'} /></td></tr>))}</Table>
+    </Card>
+  );
+}
+
 function Banks() {
   const { reloadMeta } = useApp();
   const { data, reload } = useApi<any[]>('/banks');
@@ -183,7 +195,7 @@ export default function Settings() {
     <>
       <PageHeader title="System Settings" icon={Cog} subtitle="Company, branch and bank masters (synced from the ERP), SMTP email, backups and the audit trail." actions={<span className="muted flex items-center gap-1.5 text-xs"><ShieldCheck className="size-4 text-emerald-600" />Every change here is audited</span>} />
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'company', label: 'Company Master' }, { key: 'branches', label: 'Branch Master' }, { key: 'banks', label: 'Bank Master' }, { key: 'smtp', label: 'SMTP Email' }, { key: 'backup', label: 'Backup & Restore' }, { key: 'audit', label: 'Audit Trail' }]} />
-      {tab === 'company' && <Company />}{tab === 'branches' && <Branches />}{tab === 'banks' && <Banks />}{tab === 'smtp' && <Smtp />}{tab === 'backup' && <Backups />}{tab === 'audit' && <Audit />}
+      {tab === 'company' && <><Company /><CompanyList /></>}{tab === 'branches' && <Branches />}{tab === 'banks' && <Banks />}{tab === 'smtp' && <Smtp />}{tab === 'backup' && <Backups />}{tab === 'audit' && <Audit />}
     </>
   );
 }
