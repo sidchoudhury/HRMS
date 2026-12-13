@@ -20,6 +20,7 @@ export default function Login() {
   const resetToken = sp.get('reset');
   const [view, setView] = useState<View>(resetToken ? 'reset' : 'login');
   const [demo, setDemo] = useState<Demo[]>([]);
+  const [demoTitle, setDemoTitle] = useState('Demo Accounts');
   const [picked, setPicked] = useState<Demo | null>(null);
   const [f, setF] = useState({ identifier: '', password: '', remember: true });
   const [su, setSu] = useState({ name: '', employee_code: '', email: '', password: '' });
@@ -30,7 +31,7 @@ export default function Login() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  useEffect(() => { api.get('/auth/demo-accounts').then((d) => setDemo(d.enabled ? d.accounts : [])).catch(() => {}); }, []);
+  useEffect(() => { api.get('/auth/demo-accounts').then((d) => { setDemo(d.enabled ? d.accounts : []); if (d.title) setDemoTitle(d.title); }).catch(() => {}); }, []);
   const go = (v: View) => { setView(v); setError(''); setNotice(''); };
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); } finally { setBusy(false); } };
 
@@ -114,8 +115,8 @@ export default function Login() {
 
         {demo.length > 0 && (
           <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.06 }} className="card flex flex-col p-7 sm:p-9">
-            <div className="flex items-center gap-2"><MousePointerClick className="size-5 text-emerald-600" /><h2 className="text-lg font-extrabold text-slate-900 dark:text-white">Demo Accounts</h2></div>
-            <p className="muted mt-1 text-sm">Click a role to auto-fill the login form.</p>
+            <div className="flex items-center gap-2"><MousePointerClick className="size-5 text-emerald-600" /><h2 className="text-lg font-extrabold text-slate-900 dark:text-white">{demoTitle}</h2></div>
+            <p className="muted mt-1 text-sm">Click {demo.length > 1 ? 'a role' : 'the row'} to auto-fill the login form.</p>
             <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 dark:bg-slate-950/50"><tr><th className="th !px-3">Role</th><th className="th !px-3">Email</th><th className="th !px-3">Password</th></tr></thead>

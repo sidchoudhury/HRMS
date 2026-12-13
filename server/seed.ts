@@ -3,7 +3,7 @@
 import { all, get, run, now, uid, tx, getSetting, setSetting, createBackup } from './db.ts';
 import { ist, audit } from './util.ts';
 import { recs } from './domain.ts';
-import { hashPassword, verifyPassword, DEMO_ACCOUNTS, DEMO_DISABLED, tempPassword } from './auth.ts';
+import { hashPassword, verifyPassword, DEMO_ACCOUNTS, DEMO_DISABLED, PREVIEW_ADMIN, tempPassword } from './auth.ts';
 import { ensureBalances } from './domain.ts';
 import { createLifecycle } from './routes.ts';
 import { insertRecord } from './engine.ts';
@@ -61,6 +61,7 @@ function seedOnce(): void {
   rec('privacy-configs', { setting: 'Screenshot / keystroke monitoring', value: 'Disabled', description: 'The company does not capture screens or keystrokes.' });
   audit(null, 'SYSTEM_INITIALISED', 'system', null, { branches: BRANCHES.length, demo_logins: ids.size });
   setSetting('demo_data_removed', true);
+  if (DEMO_DISABLED) setSetting('demo_profiles_removed', true);
 }
 
 /** Department / Designation masters start from the values already used on employee records */
@@ -117,8 +118,8 @@ export function bootstrap(): void {
     const email = (process.env.ADMIN_EMAIL || 'owner@zkcindia.com').toLowerCase();
     const pw = process.env.ADMIN_PASSWORD || tempPassword();
     const existing = get('SELECT id FROM users WHERE email = ?', email);
-    if (existing) run("UPDATE users SET role = 'super_admin', status = 'active', password_hash = ? WHERE id = ?", hashPassword(pw), existing.id);
-    else run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,NULL,'super_admin',?,'active',1,?)", uid('usr'), email, hashPassword(pw), now());
+    if (existing) run("UPDATE users SET role = 'super_admin', status = 'active', is_demo = 0, must_change = ?, password_hash = ? WHERE id = ?", PREVIEW_ADMIN ? 0 : 1, hashPassword(pw), existing.id);
+    else run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,NULL,'super_admin',?,'active',?,?)", uid('usr'), email, hashPassword(pw), PREVIEW_ADMIN ? 0 : 1, now());
     console.log(`\n[bootstrap] Demo accounts are disabled. Administrator login: ${email}${process.env.ADMIN_PASSWORD ? '' : ' / one-time password: ' + pw}\n`);
   }
   // housekeeping

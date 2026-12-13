@@ -70,5 +70,5 @@ if (PROD) {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`INDO HRMS running at http://localhost:${PORT}  (${PROD ? 'production' : 'development'})`);
   console.log(`Database: ${DB_FILE}`);
-  console.log(`Demo accounts: ${DEMO_DISABLED ? 'disabled' : 'enabled'}`);
+  console.log(`Demo accounts: ${DEMO_DISABLED ? 'disabled (set ENABLE_DEMO_ACCOUNTS=true to enable)' : 'enabled'}`);
 });

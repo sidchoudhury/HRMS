@@ -57,6 +57,7 @@ export function purgeDemoData(actor: SessionUser | null, opts: { ip?: string; ba
     const D = marks(dropEmp);
     run(`UPDATE employees SET manager_id = NULL WHERE manager_id IN (${D})`, ...dropEmp);
     run(`DELETE FROM lifecycle WHERE employee_id IN (${D})`, ...dropEmp);
+    run(`UPDATE users SET employee_id = NULL WHERE is_demo = 0 AND role = 'super_admin' AND employee_id IN (${D})`, ...dropEmp); // administrator login that took over a demo address
     del('users', `DELETE FROM users WHERE employee_id IN (${D})`, ...dropEmp);
     del('employees', `DELETE FROM employees WHERE id IN (${D})`, ...dropEmp);
 
@@ -69,6 +70,7 @@ export function purgeDemoData(actor: SessionUser | null, opts: { ip?: string; ba
     const company = getSetting<Record<string, unknown>>('company', {});
     if (company.signatory_name === 'Priya Das') setSetting('company', { ...company, signatory_name: '', signatory_title: '' });
     setSetting('demo_data_removed', true);
+    if (dropLogins) setSetting('demo_profiles_removed', true);
     audit(actor, 'DEMO_DATA_REMOVED', 'system', null, { backup, removed, demo_logins: dropLogins ? 'removed' : 'kept' }, { ip: opts.ip });
   });
   return { backup, removed, demo_logins: dropLogins ? 'removed' : 'kept' };

@@ -10,7 +10,10 @@ import type { SessionUser, Req, Handler } from './util.ts';
 import type { Role } from '../shared/collections.ts';
 import { ROLE_HOME } from '../shared/collections.ts';
 
-export const DEMO_DISABLED = String(process.env.DISABLE_DEMO_ACCOUNTS).toLowerCase() === 'true';
+// Demo logins (and their demo employee profiles) are off by default. ENABLE_DEMO_ACCOUNTS=true turns them on; DISABLE_DEMO_ACCOUNTS=true always wins.
+export const DEMO_DISABLED = String(process.env.DISABLE_DEMO_ACCOUNTS).toLowerCase() === 'true' || String(process.env.ENABLE_DEMO_ACCOUNTS).toLowerCase() !== 'true';
+/** Browser preview only: the administrator login is fixed and shown on the sign-in page. */
+export const PREVIEW_ADMIN = String(process.env.PREVIEW_ADMIN_LOGIN).toLowerCase() === 'true';
 export const DEMO_ACCOUNTS: { role: Role; label: string; email: string; password: string }[] = [
   { role: 'super_admin', label: 'Super Administrator', email: 'admin@zkcindia.com', password: 'Admin@123' },
   { role: 'hr', label: 'HR Manager', email: 'hr@zkcindia.com', password: 'HR@123' },
@@ -153,6 +156,10 @@ const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const authRouter = express.Router();
 
 authRouter.get('/demo-accounts', (_req, res) => {
+  if (DEMO_DISABLED && PREVIEW_ADMIN) {
+    res.json({ enabled: true, title: 'Administrator Login', accounts: [{ role: 'super_admin', label: 'Super Administrator', email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD, home: ROLE_HOME.super_admin }] });
+    return;
+  }
   res.json({ enabled: !DEMO_DISABLED, accounts: DEMO_DISABLED ? [] : DEMO_ACCOUNTS.map((a) => ({ ...a, home: ROLE_HOME[a.role] })) });
 });
 

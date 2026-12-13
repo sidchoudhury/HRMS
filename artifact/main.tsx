@@ -63,8 +63,8 @@ async function boot(): Promise<void> {
   DB_FILE = db.DB_FILE;
   db.openDb();
   bootstrap();
-  // Preview data saved by an earlier version still holds the old sample content: remove it once (a backup is taken first).
-  if (!db.getSetting<boolean>('demo_data_removed', false)) {
+  // Preview data saved by an earlier version still holds the old sample content and demo employees: remove them once (a backup is taken first).
+  if (!db.getSetting<boolean>('demo_profiles_removed', false)) {
     try { (await import('../server/purge.ts')).purgeDemoData(null); } catch (e) { console.warn('Demo data was not removed:', e); }
   }
   await saveNow();

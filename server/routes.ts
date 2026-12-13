@@ -718,7 +718,7 @@ api.get('/system/demo-data', h((req, res) => {
   need(req.user, 'settings', 'view');
   const n = (sql: string) => Number(get(sql)!.c);
   res.json({ removed: getSetting<boolean>('demo_data_removed', false),
-    sample_employees: n("SELECT count(*) c FROM employees WHERE id GLOB 'emp_emp0[0-9][0-9]' AND id NOT IN ('emp_emp001','emp_emp002','emp_emp003','emp_emp004','emp_emp005')"),
+    sample_employees: n("SELECT count(*) c FROM employees WHERE id GLOB 'emp_emp0[0-9][0-9]' "),
     demo_logins: n('SELECT count(*) c FROM users WHERE is_demo = 1') });
 }));
 api.post('/system/purge-demo-data', h((req, res) => {

@@ -14,9 +14,13 @@ npm start          # production: serves dist/ + API on port 3000
 npm run typecheck  # tsc --noEmit
 ```
 
-Configuration (see `.env.example`): `PORT`, `HRMS_DATA_DIR` (default `./data`), `JWT_SECRET`, `DISABLE_DEMO_ACCOUNTS`, `ADMIN_EMAIL` / `ADMIN_PASSWORD` (bootstrap admin when demo accounts are disabled), `GEMINI_API_KEY`, `GEMINI_MODEL`.
+Configuration (see `.env.example`): `PORT`, `HRMS_DATA_DIR` (default `./data`), `JWT_SECRET`, `ENABLE_DEMO_ACCOUNTS`, `ADMIN_EMAIL` / `ADMIN_PASSWORD` (bootstrap admin when demo accounts are disabled), `GEMINI_API_KEY`, `GEMINI_MODEL`.
 
-## Demo accounts
+## First login and demo accounts
+
+A new installation has **no employees and no demo logins**. On first start the server creates one administrator login, `ADMIN_EMAIL` (default `owner@zkcindia.com`) with `ADMIN_PASSWORD`, or a one-time password printed in the server log; the password must be changed at first sign-in. Add your real employees from there.
+
+Demo mode is optional. Start with `ENABLE_DEMO_ACCOUNTS=true` to get the five demo logins below, each with a bare demo employee profile, and the Demo Accounts panel on the sign-in page (`DISABLE_DEMO_ACCOUNTS=true` always overrides it).
 
 | Role | Email | Password | Home |
 |---|---|---|---|
@@ -26,18 +30,18 @@ Configuration (see `.env.example`): `PORT`, `HRMS_DATA_DIR` (default `./data`), 
 | Finance Manager | finance@zkcindia.com | Finance@123 | /finance-dashboard |
 | Employee | employee@zkcindia.com | Employee@123 | /employee-dashboard |
 
-Set `DISABLE_DEMO_ACCOUNTS=true` before going live: the panel disappears and the demo logins are blocked.
+Without `ENABLE_DEMO_ACCOUNTS=true` the panel is hidden and these logins are blocked.
 
 ## No sample data
 
-A new database contains no sample business data: no sample staff, attendance history, assets, lab tools or announcements. It holds only configuration (the three branches, the default shift, public holidays, policy defaults, birthday templates) and, while demo accounts are enabled, one bare profile per demo login (no phone, date of birth, bank, PAN, Aadhaar or UAN). With `DISABLE_DEMO_ACCOUNTS=true` a new database has no employees at all, only the bootstrap administrator.
+A new database contains no sample business data and no demo employees: only configuration (the three branches, the default shift, public holidays, policy defaults, birthday templates) and the administrator login.
 
 Databases created by an earlier version still hold the old sample content. Remove it either way:
 
 - **System Settings → Backup & Restore → Remove demo data** (Super Admin only, typed confirmation), or
 - `npm run purge-demo` with the server stopped.
 
-Both take a `VACUUM INTO` backup first, then delete the sample staff EMP006–EMP012 and every attendance, leave, payslip, document, GPS, notification and request record that belongs to a demo or sample profile, plus the sample assets, lab tools and welcome announcement. Employees you added, their records, masters, branches and the audit trail are kept, and the removal itself is audited (`DEMO_DATA_REMOVED`). The five demo logins are kept while demo accounts are enabled and removed as well when `DISABLE_DEMO_ACCOUNTS=true`.
+Both take a `VACUUM INTO` backup first, then delete the demo and sample employees and every attendance, leave, payslip, document, GPS, notification and request record that belongs to a demo or sample profile, plus the sample assets, lab tools and welcome announcement. Employees you added, their records, masters, branches and the audit trail are kept, and the removal itself is audited (`DEMO_DATA_REMOVED`). The demo employees EMP001–EMP005 and their logins are removed too, unless `ENABLE_DEMO_ACCOUNTS=true` is set.
 
 ## Structure
 
@@ -70,7 +74,7 @@ The same server also serves a phone-first app at **`/m`**. It is an installable 
 - **Live charts** — `GET /api/v1/analytics?from=&to=&branch=` computes every series from SQLite for the caller's role and branch (nothing is hardcoded): headcount by branch, department split, attendance trend, onboarding funnel, attendance compliance, leave used vs allotted, task progress, performance ratings and — for Super Admin / Finance / HR — payroll breakdown (Net, PF, ESI, PT, TDS), payroll cost by branch, expense & loan trend and salary payment status. The role dashboards show the last 30 days; **Reports → Analytics Charts** adds branch / date filters, an audited CSV export and a printable data sheet.
 - **Maps** (Leaflet + OpenStreetMap tiles; the browser needs internet access for tiles) — Live GPS Telemetry has a branch filter and a **Branch Geofences** tab; each gate pass shows its route map; Settings keeps the geofence editor.
 - **Birthday Templates** (Celebrations) — reusable birthday messages with one active default. Available only to Super Administrator, HR Manager and Manager; the API returns 403 to Finance and Employee and this cannot be changed from the permission matrix.
-- **Startup** — demo logins are re-activated with their published passwords on every start unless `DISABLE_DEMO_ACCOUNTS=true`. `JWT_SECRET` falls back to a generated secret stored beside the database; set `STRICT_JWT_SECRET=true` to refuse to start without it. When an update adds seed data to an existing database, a `VACUUM INTO` backup named `…_preupdate.sqlite` is written first.
+- **Startup** — demo logins are re-activated with their published passwords on every start when `ENABLE_DEMO_ACCOUNTS=true`. `JWT_SECRET` falls back to a generated secret stored beside the database; set `STRICT_JWT_SECRET=true` to refuse to start without it. When an update adds seed data to an existing database, a `VACUUM INTO` backup named `…_preupdate.sqlite` is written first.
 
 ## ERP integration (Company & Branch masters)
 
