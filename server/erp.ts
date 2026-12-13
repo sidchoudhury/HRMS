@@ -1,4 +1,4 @@
-// ERP integration: the ERP is the system of record for the Company and Branch masters.
+// ERP integration: the ERP is the system of record for the Company, Branch and Bank masters.
 // HRMS never creates or edits them; it only receives them (push from the ERP, or pull from an ERP endpoint).
 import express from 'express';
 import crypto from 'node:crypto';
@@ -17,7 +17,17 @@ export const erpStatus = (): Row => ({ ...erpConfig(), pull_enabled: !!process.e
 export function applyErpSync(payload: Row, source: string, actor: SessionUser | null): Row {
   if (!payload || typeof payload !== 'object') bad('ERP payload must be a JSON object with "company" and/or "branches".');
   const list: Row[] | null = Array.isArray(payload.branches) ? payload.branches : null;
-  if (!payload.company && !list) bad('ERP payload must contain "company" and/or "branches".');
+  const bankList: Row[] | null = Array.isArray(payload.banks) ? payload.banks : null;
+  if (!payload.company && !list && !bankList) bad('ERP payload must contain "company", "branches" and/or "banks".');
+  const banks = (bankList ?? []).map((b, i) => {
+    const code = s(b.code, 20).toUpperCase(), name = s(b.name, 120), ifsc = s(b.ifsc, 11).toUpperCase(), account_no = s(b.account_no, 20).replace(/\s/g, '');
+    if (!/^[A-Z0-9_-]{2,20}$/.test(code)) bad(`banks[${i}]: "code" must be 2–20 letters, digits, - or _.`);
+    if (!name) bad(`banks[${i}] (${code}): "name" is required.`);
+    if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) bad(`banks[${i}] (${code}): "ifsc" must be in the format ABCD0123456.`);
+    if (account_no && !/^\d{9,18}$/.test(account_no)) bad(`banks[${i}] (${code}): "account_no" must be 9–18 digits.`);
+    return { code, name, branch_name: s(b.branch_name ?? b.branch, 120), ifsc, account_no, active: b.active === false || b.active === 0 ? 0 : 1 };
+  });
+  if (new Set(banks.map((r) => r.code)).size !== banks.length) bad('Duplicate bank codes in the ERP payload.');
   const rows = (list ?? []).map((b, i) => {
     const code = s(b.code, 20).toUpperCase(), name = s(b.name, 120);
     if (!/^[A-Z0-9_-]{2,20}$/.test(code)) bad(`branches[${i}]: "code" must be 2–20 letters, digits, - or _.`);
@@ -26,7 +36,8 @@ export function applyErpSync(payload: Row, source: string, actor: SessionUser | 
     return { code, name, city: s(b.city, 80), state: s(b.state, 80), address: s(b.address), lat: num('lat', -90, 90), lng: num('lng', -180, 180), geofence_m: num('geofence_m', 50, 5000), active: b.active === false || b.active === 0 ? 0 : 1 };
   });
   if (new Set(rows.map((r) => r.code)).size !== rows.length) bad('Duplicate branch codes in the ERP payload.');
-  const sum: Row = { at: now(), source, status: 'ok', company_updated: false, branches_received: rows.length, created: [] as string[], updated: [] as string[], deactivated: [] as string[] };
+  const sum: Row = { at: now(), source, status: 'ok', company_updated: false, branches_received: rows.length, created: [] as string[], updated: [] as string[], deactivated: [] as string[],
+    banks_received: banks.length, banks_created: [] as string[], banks_updated: [] as string[], banks_deactivated: [] as string[] };
   tx(() => {
     if (payload.company && typeof payload.company === 'object') {
       const cur = getSetting<Row>('company', {});
@@ -55,6 +66,20 @@ export function applyErpSync(payload: Row, source: string, actor: SessionUser | 
     if (list && payload.replace === true) {
       for (const b of all('SELECT id, code FROM branches WHERE active = 1')) if (!rows.some((r) => r.code === b.code)) { run('UPDATE branches SET active = 0 WHERE id = ?', b.id); sum.deactivated.push(b.code); }
     }
+    for (const r of banks) {
+      const cur = get('SELECT * FROM banks WHERE code = ?', r.code);
+      if (!cur) { run('INSERT INTO banks (id, code, name, branch_name, ifsc, account_no, active, updated_at) VALUES (?,?,?,?,?,?,?,?)', 'bank_' + r.code.toLowerCase(), r.code, r.name, r.branch_name, r.ifsc, r.account_no, r.active, now()); sum.banks_created.push(r.code); }
+      else {
+        // like branches: a field the ERP leaves empty keeps its current value
+        const next = { name: r.name, branch_name: r.branch_name || cur.branch_name, ifsc: r.ifsc || cur.ifsc, account_no: r.account_no || cur.account_no, active: r.active };
+        if ((Object.keys(next) as (keyof typeof next)[]).some((k) => String(next[k] ?? '') !== String(cur[k] ?? ''))) {
+          run('UPDATE banks SET name=?, branch_name=?, ifsc=?, account_no=?, active=?, updated_at=? WHERE id=?', next.name, next.branch_name, next.ifsc, next.account_no, next.active, now(), cur.id); sum.banks_updated.push(r.code);
+        }
+      }
+    }
+    if (bankList && payload.replace === true) {
+      for (const b of all('SELECT id, code FROM banks WHERE active = 1')) if (!banks.some((r) => r.code === b.code)) { run('UPDATE banks SET active = 0, updated_at = ? WHERE id = ?', now(), b.id); sum.banks_deactivated.push(b.code); }
+    }
     if (!get('SELECT id FROM branches WHERE active = 1')) bad('The sync would leave no active branch; rejected.');
     setSetting('erp_sync', sum);
     audit(actor, 'ERP_MASTER_SYNC', 'erp', null, sum);
@@ -78,7 +103,7 @@ export async function pullFromErp(actor: SessionUser | null): Promise<Row> {
   }
 }
 
-/** Push: the ERP calls POST /api/v1/integrations/erp/sync with header X-ERP-Key whenever a company or branch is created or changed */
+/** Push: the ERP calls POST /api/v1/integrations/erp/sync with header X-ERP-Key whenever a company, branch or bank is created or changed */
 export const erpRouter = express.Router();
 erpRouter.post('/sync', (req, res) => {
   const key = process.env.ERP_SYNC_KEY;

@@ -20,7 +20,7 @@ interface AuthCtx {
   applySession: (s: any) => void;
 }
 interface AppCtx {
-  branches: Branch[]; company: Record<string, string>; employees: EmpOption[]; today: string;
+  branches: Branch[]; company: Record<string, string>; banks: { code: string; name: string }[]; employees: EmpOption[]; today: string;
   branch: string; setBranch: (b: string) => void; dark: boolean; toggleDark: () => void;
   reloadMeta: () => Promise<void>; empName: (id?: string | null) => string; branchName: (id?: string | null) => string;
 }
@@ -41,6 +41,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [company, setCompany] = useState<Record<string, string>>({});
+  const [banks, setBanks] = useState<{ code: string; name: string }[]>([]);
   const [employees, setEmployees] = useState<EmpOption[]>([]);
   const [today, setToday] = useState(new Date().toISOString().slice(0, 10));
   const [branch, setBranchState] = useState(() => sessionStorage.getItem('zkc_branch') ?? 'all');
@@ -65,7 +66,7 @@ export function Providers({ children }: { children: ReactNode }) {
   }, []);
   const reloadMeta = useCallback(async () => {
     const [meta, emps] = await Promise.all([api.get('/meta', { branch: 'all' }), api.get('/employees/options', { branch: 'all' })]);
-    setBranches(meta.branches); setCompany(meta.company); setPermissions(meta.permissions); setToday(meta.today); setEmployees(emps);
+    setBranches(meta.branches); setCompany(meta.company); setBanks(meta.banks ?? []); setPermissions(meta.permissions); setToday(meta.today); setEmployees(emps);
   }, []);
 
   useEffect(() => {
@@ -93,12 +94,12 @@ export function Providers({ children }: { children: ReactNode }) {
     isGlobal: !!user && ['super_admin', 'hr', 'finance'].includes(user.role),
   }), [user, ready, permissions, home, login, logout, applySession]);
   const app = useMemo<AppCtx>(() => ({
-    branches, company, employees, today, branch, dark, reloadMeta,
+    branches, company, banks, employees, today, branch, dark, reloadMeta,
     setBranch: (b) => { sessionStorage.setItem('zkc_branch', b); setBranchState(b); },
     toggleDark: () => setDark((d) => !d),
     empName: (id) => employees.find((e) => e.id === id)?.name ?? '—',
     branchName: (id) => branches.find((b) => b.id === id)?.name ?? 'All branches',
-  }), [branches, company, employees, today, branch, dark, reloadMeta]);
+  }), [branches, company, banks, employees, today, branch, dark, reloadMeta]);
 
   return (
     <Auth.Provider value={auth}>

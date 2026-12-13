@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS branches (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, city TEXT, state TEXT, address TEXT,
   lat REAL, lng REAL, geofence_m INTEGER NOT NULL DEFAULT 200, active INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS banks (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, branch_name TEXT, ifsc TEXT, account_no TEXT,
+  active INTEGER NOT NULL DEFAULT 1, updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS employees (
   id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, phone TEXT, gender TEXT,
   dob TEXT, doj TEXT NOT NULL, department TEXT, designation TEXT,

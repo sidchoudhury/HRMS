@@ -21,7 +21,8 @@ export const api = express.Router();
 
 // ───────── Meta / RBAC ─────────
 api.get('/meta', h((req, res) => {
-  res.json({ permissions: loadMatrix()[req.user.role], branches: all('SELECT * FROM branches WHERE active = 1 ORDER BY name').filter((b) => isGlobal(req.user) || b.id === req.user.branch_id), company: getSetting('company', {}), today: ist().date });
+  res.json({ permissions: loadMatrix()[req.user.role], branches: all('SELECT * FROM branches WHERE active = 1 ORDER BY name').filter((b) => isGlobal(req.user) || b.id === req.user.branch_id), company: getSetting('company', {}), today: ist().date,
+    banks: all('SELECT code, name FROM banks WHERE active = 1 ORDER BY name') });
 }));
 api.get('/permissions', h((req, res) => { need(req.user, 'permissions', 'view'); res.json({ matrix: loadMatrix(), modules: MODULES, roles: ROLES }); }));
 api.put('/permissions', h((req, res) => {
@@ -38,6 +39,18 @@ api.put('/permissions', h((req, res) => {
 api.get('/branches', h((_req, res) => res.json(all('SELECT * FROM branches ORDER BY name'))));
 api.post('/branches', h(() => forbid('Branches are created in the ERP and synced to HRMS. They cannot be created here.')));
 api.delete('/branches/:id', h(() => forbid('Branches are managed in the ERP. They cannot be deleted here.')));
+/** Bank master: created in the ERP, view-only here. Company account numbers are shown in full only to Super Admin and Finance. */
+api.get('/banks', h((req, res) => {
+  need(req.user, 'settings', 'view');
+  const full = req.user.role === 'super_admin' || req.user.role === 'finance';
+  res.json(all('SELECT * FROM banks ORDER BY active DESC, name').map((b) => ({ ...b, account_no: b.account_no ? (full ? b.account_no : '•'.repeat(Math.max(0, String(b.account_no).length - 4)) + String(b.account_no).slice(-4)) : '' })));
+}));
+/** when the ERP has sent a bank master, an employee's bank must be chosen from it */
+function checkBank(name: unknown, previous?: unknown): void {
+  if (!name || name === previous) return;
+  const list = all('SELECT name FROM banks WHERE active = 1');
+  if (list.length && !list.some((b) => b.name === name)) bad('Choose the bank from the Bank master (synced from the ERP).');
+}
 api.get('/erp/status', h((req, res) => { need(req.user, 'settings', 'view'); res.json(erpStatus()); }));
 api.post('/erp/sync-now', h(async (req, res) => { need(req.user, 'settings', 'edit'); res.json({ result: await pullFromErp(req.user), status: erpStatus() }); }));
 api.patch('/branches/:id', h((req, res) => {
@@ -123,6 +136,7 @@ const mayGrant = (u: SessionUser, role: string): boolean => ROLES.includes(role 
 api.post('/employees', h((req, res) => {
   need(req.user, 'employees', 'create');
   const e = cleanEmployee(req.body ?? {});
+  checkBank(e.bank_name);
   const role = str(req.body?.role) || 'employee';
   if (!mayGrant(req.user, role)) forbid('Only the Super Administrator can grant HR, Finance or Super Administrator roles.');
   if (get('SELECT id FROM employees WHERE lower(email) = ?', e.email) || get('SELECT id FROM users WHERE lower(email) = ?', e.email)) bad('An employee with this email already exists.');
@@ -162,6 +176,7 @@ api.patch('/employees/:id', h((req, res) => {
     }
   }
   const e = cleanEmployee(body, cur);
+  checkBank(e.bank_name, cur!.bank_name);
   if (get('SELECT id FROM employees WHERE lower(email) = ? AND id != ?', e.email, cur!.id)) bad('Another employee already uses this email.');
   tx(() => {
     run(`UPDATE employees SET name=?, email=?, phone=?, gender=?, dob=?, doj=?, department=?, designation=?, branch_id=?, manager_id=?, shift_id=?, employment_type=?, monthly_gross=?,
@@ -324,6 +339,7 @@ api.post('/lifecycle/:id/documents', h((req, res) => {
     if (!/^\d{9,18}$/.test(num)) bad('Bank account number must be 9–18 digits.');
     if (!IFSC.test(ifsc)) bad('IFSC must be in the format ABCD0123456.');
     if (!str(req.body?.bank_name)) bad('Bank name is required.');
+    checkBank(str(req.body?.bank_name, 80));
     num = `${num}|${ifsc}|${str(req.body?.bank_name, 80)}`;
   }
   const m = /^data:(application\/pdf|image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.data_url ?? ''));

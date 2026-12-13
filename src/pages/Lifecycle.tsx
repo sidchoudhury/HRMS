@@ -114,7 +114,7 @@ function JoiningForm({ d, id, editable, onSaved }: { d: any; id: string; editabl
 
 export function Onboarding() {
   const { can } = useAuth();
-  const { employees, company } = useApp();
+  const { employees, company, banks } = useApp();
   const { toast, fail } = useToast();
   const { list, setSel, id, detail, selfOnly } = useLifecycle('onboarding');
   const d = detail.data;
@@ -287,7 +287,9 @@ export function Onboarding() {
             {up.type === 'aadhaar' && <Field label="Aadhaar number" required hint="12 digits"><input className="input" required inputMode="numeric" maxLength={12} value={up.doc_number} onChange={(e) => setUp({ ...up, doc_number: e.target.value })} /></Field>}
             {up.type === 'pan' && <Field label="PAN" required hint="Format ABCDE1234F"><input className="input uppercase" required maxLength={10} value={up.doc_number} onChange={(e) => setUp({ ...up, doc_number: e.target.value.toUpperCase() })} /></Field>}
             {up.type === 'bank' && <>
-              <Field label="Bank name" required><input className="input" required value={up.bank_name} onChange={(e) => setUp({ ...up, bank_name: e.target.value })} /></Field>
+              <Field label="Bank name" required>{banks.length
+                ? <select className="input" required value={up.bank_name} onChange={(e) => setUp({ ...up, bank_name: e.target.value })}><option value="">Select bank</option>{banks.map((b) => <option key={b.code} value={b.name}>{b.name}</option>)}</select>
+                : <input className="input" required value={up.bank_name} onChange={(e) => setUp({ ...up, bank_name: e.target.value })} />}</Field>
               <Field label="Account number" required><input className="input" required inputMode="numeric" maxLength={18} value={up.doc_number} onChange={(e) => setUp({ ...up, doc_number: e.target.value })} /></Field>
               <Field label="IFSC" required><input className="input uppercase" required maxLength={11} value={up.ifsc} onChange={(e) => setUp({ ...up, ifsc: e.target.value.toUpperCase() })} /></Field>
             </>}

@@ -12,7 +12,7 @@ const BLANK = { name: '', email: '', phone: '', gender: '', dob: '', doj: '', de
 
 export function Employees() {
   const { user, can, isGlobal } = useAuth();
-  const { branches, employees, reloadMeta, today } = useApp();
+  const { branches, banks, employees, reloadMeta, today } = useApp();
   const { toast, fail } = useToast();
   const nav = useNavigate();
   const { data, loading, error, reload } = useApi<any[]>('/employees');
@@ -127,7 +127,9 @@ export function Employees() {
                 <Field label="Aadhaar"><input className="input" maxLength={12} inputMode="numeric" disabled={self} {...bind('aadhaar')} /></Field>
                 <Field label="UAN (PF)"><input className="input" maxLength={12} {...bind('uan')} /></Field>
                 <Field label="ESI number"><input className="input" maxLength={17} {...bind('esi_no')} /></Field>
-                <Field label="Bank name"><input className="input" disabled={self} {...bind('bank_name')} /></Field>
+                <Field label="Bank name" hint={banks.length ? 'From the Bank master (ERP)' : undefined}>{banks.length
+                  ? <select className="input" disabled={self} {...bind('bank_name')}><option value="">Select bank</option>{form?.bank_name && !banks.some((b) => b.name === form?.bank_name) && <option value={form?.bank_name}>{form?.bank_name}</option>}{banks.map((b) => <option key={b.code} value={b.name}>{b.name}</option>)}</select>
+                  : <input className="input" disabled={self} {...bind('bank_name')} />}</Field>
                 <Field label="Account number"><input className="input" inputMode="numeric" disabled={self} {...bind('bank_account')} /></Field>
                 <Field label="IFSC"><input className="input uppercase" maxLength={11} disabled={self} {...bind('ifsc')} /></Field>
               </div></fieldset>

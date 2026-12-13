@@ -76,11 +76,11 @@ The same server also serves a phone-first app at **`/m`**. It is an installable 
 - **Birthday Templates** (Celebrations) — reusable birthday messages with one active default. Available only to Super Administrator, HR Manager and Manager; the API returns 403 to Finance and Employee and this cannot be changed from the permission matrix.
 - **Startup** — demo logins are re-activated with their published passwords on every start when `ENABLE_DEMO_ACCOUNTS=true`. `JWT_SECRET` falls back to a generated secret stored beside the database; set `STRICT_JWT_SECRET=true` to refuse to start without it. When an update adds seed data to an existing database, a `VACUUM INTO` backup named `…_preupdate.sqlite` is written first.
 
-## ERP integration (Company & Branch masters)
+## ERP integration (Company, Branch & Bank masters)
 
-The ERP is the system of record for the company profile and the branch master. In HRMS they are view-only: branches cannot be created, renamed or deleted here (only the attendance geofence pin and radius, and the letter signatory, are HRMS settings).
+The ERP is the system of record for the company master, the branch master and the bank master. In HRMS they are view-only (System Settings → Company Master / Branch Master / Bank Master): nothing can be created, renamed or deleted here (only the attendance geofence pin and radius, and the letter signatory, are HRMS settings).
 
-- **Push (recommended):** set `ERP_SYNC_KEY`. Whenever a company or branch is created or changed, the ERP calls `POST /api/v1/integrations/erp/sync` with header `X-ERP-Key: <ERP_SYNC_KEY>`.
+- **Push (recommended):** set `ERP_SYNC_KEY`. Whenever a company, branch or bank is created or changed, the ERP calls `POST /api/v1/integrations/erp/sync` with header `X-ERP-Key: <ERP_SYNC_KEY>`.
 - **Pull:** set `ERP_SYNC_URL` (and `ERP_API_KEY`, sent as a Bearer token). A Super Administrator clicks **Sync now** under System Settings and HRMS fetches the same JSON from that URL.
 
 Payload (both directions). Branches are matched by `code`; unknown codes are created, known ones updated. `lat`, `lng`, `geofence_m` and `active` are optional. `"replace": true` means the list is complete, so active branches missing from it are deactivated.
@@ -89,9 +89,12 @@ Payload (both directions). Branches are matched by `code`; unknown codes are cre
 {
   "company": { "name": "ZKC INDIA", "legal_name": "", "address": "", "phone": "", "email": "", "website": "", "gstin": "", "pan": "", "cin": "", "pf_code": "", "esi_code": "" },
   "branches": [ { "code": "LCJDV01", "name": "Lightcircle Jaidev Vihar", "city": "Bhubaneswar", "state": "Odisha", "address": "", "active": true } ],
+  "banks": [ { "code": "SBI", "name": "State Bank of India", "branch_name": "Bapuji Nagar", "ifsc": "SBIN0001083", "account_no": "30012345678", "active": true } ],
   "replace": false
 }
 ```
+
+Banks are matched by `code`; `branch_name`, `ifsc`, `account_no` (the company's own account, shown in full only to the Super Administrator) and `active` are optional, and a field left empty keeps its current value. Any of `company`, `branches` and `banks` may be sent alone; `"replace": true` only deactivates entries of the lists that are present. A new install has no banks until the first sync. Once the bank master has entries, an employee's bank is picked from it (Add/Edit Employee and the KYC bank upload) and other names are rejected; bank names already saved on employees are left as they are.
 
 Every sync is written to the audit trail. Until the first sync, HRMS shows the three seeded branches.
 

@@ -1,28 +1,28 @@
 import { useEffect, useState } from 'react';
-import { Building2, DatabaseBackup, Download, History, Mail, MapPin, RefreshCw, RotateCcw, Save, Send, Settings as Cog, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { Building2, DatabaseBackup, Landmark, Download, History, Mail, MapPin, RefreshCw, RotateCcw, Save, Send, Settings as Cog, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { api, downloadFile } from '../lib/api.ts';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDateTime } from '../lib/format.ts';
 import { Badge, Button, Card, CardHeader, Empty, Field, Modal, PageHeader, Spinner, Table, Tabs } from '../components/ui.tsx';
 import { LeafletMap } from '../components/LeafletMap.tsx';
 
-type Tab = 'company' | 'branches' | 'smtp' | 'backup' | 'audit';
+type Tab = 'company' | 'branches' | 'banks' | 'smtp' | 'backup' | 'audit';
 
 function ErpCard({ onSynced }: { onSynced: () => void }) {
   const { toast, fail } = useToast();
   const { data, setData } = useApi<any>('/erp/status');
   const [busy, setBusy] = useState(false);
-  const sync = async () => { setBusy(true); try { const r = await api.post('/erp/sync-now'); setData(r.status); toast(`Synced from ERP: ${r.result.created.length} new, ${r.result.updated.length} updated branch(es).`); onSynced(); } catch (e) { fail(e); api.get('/erp/status').then(setData).catch(() => {}); } finally { setBusy(false); } };
+  const sync = async () => { setBusy(true); try { const r = await api.post('/erp/sync-now'); setData(r.status); toast(`Synced from ERP: ${r.result.created.length} new, ${r.result.updated.length} updated branch(es); ${r.result.banks_created?.length ?? 0} new, ${r.result.banks_updated?.length ?? 0} updated bank(s).`); onSynced(); } catch (e) { fail(e); api.get('/erp/status').then(setData).catch(() => {}); } finally { setBusy(false); } };
   const last = data?.last;
   return (
-    <Card className="mb-4"><CardHeader icon={RefreshCw} title="ERP connection" subtitle="The Company and Branch masters are created and maintained in the ERP. HRMS only shows them."
+    <Card className="mb-4"><CardHeader icon={RefreshCw} title="ERP connection" subtitle="The Company, Branch and Bank masters are created and maintained in the ERP. HRMS only shows them."
       actions={<Button size="sm" variant="secondary" icon={RefreshCw} loading={busy} disabled={!data?.pull_enabled} title={data?.pull_enabled ? 'Fetch the latest masters from the ERP' : 'Set ERP_SYNC_URL on the server to enable pull'} onClick={sync}>Sync now</Button>} />
       {!data ? <Spinner /> : (
         <div className="flex flex-wrap gap-x-10 gap-y-3 p-5 text-sm">
           <div><p className="label !mb-0.5">ERP push (webhook)</p><Badge tone={data.push_enabled ? 'good' : 'warn'} label={data.push_enabled ? 'Enabled' : 'Not configured'} /></div>
           <div><p className="label !mb-0.5">ERP pull (Sync now)</p><Badge tone={data.pull_enabled ? 'good' : 'warn'} label={data.pull_enabled ? 'Enabled' : 'Not configured'} /></div>
           <div><p className="label !mb-0.5">Last sync</p>{last ? <p><Badge tone={last.status === 'ok' ? 'good' : 'bad'} label={last.status === 'ok' ? 'Successful' : 'Failed'} /> <span className="muted text-xs">{fmtDateTime(last.at)} · {last.source}</span></p> : <p className="muted">Never synced — showing the initial data</p>}</div>
-          {last?.status === 'ok' && <div><p className="label !mb-0.5">Last result</p><p className="text-xs">{last.branches_received} branch(es) received · {last.created.length} new · {last.updated.length} updated · {last.deactivated.length} deactivated{last.company_updated ? ' · company updated' : ''}</p></div>}
+          {last?.status === 'ok' && <div><p className="label !mb-0.5">Last result</p><p className="text-xs">{last.branches_received} branch(es) received · {last.created.length} new · {last.updated.length} updated · {last.deactivated.length} deactivated{last.company_updated ? ' · company updated' : ''}{last.banks_received !== undefined ? ` · ${last.banks_received} bank(s) received, ${last.banks_created.length} new, ${last.banks_updated.length} updated, ${last.banks_deactivated.length} deactivated` : ''}</p></div>}
           {last?.status === 'failed' && <p className="w-full text-xs text-rose-600">{last.error}</p>}
           {!data.push_enabled && !data.pull_enabled && <p className="muted w-full text-xs">To connect: set <code>ERP_SYNC_KEY</code> so the ERP can push to <code>POST /api/v1/integrations/erp/sync</code>, or set <code>ERP_SYNC_URL</code> / <code>ERP_API_KEY</code> so HRMS can pull. See the README.</p>}
         </div>
@@ -106,6 +106,22 @@ function Smtp() {
   );
 }
 
+function Banks() {
+  const { reloadMeta } = useApp();
+  const { data, reload } = useApi<any[]>('/banks');
+  return (
+    <>
+      <ErpCard onSynced={() => { reload(); reloadMeta(); }} />
+      <Card className="overflow-hidden" data-testid="bank-master"><CardHeader icon={Landmark} title="Bank master" subtitle="Synced from the ERP — view only. Used for employee bank details and salary payments." actions={<Badge tone="neutral" label="Managed in ERP" />} />
+        {!data ? <Spinner /> : !data.length ? <Empty icon={Landmark} title="No banks received yet" hint="Banks are created in the ERP. They appear here after the next ERP sync." /> : (
+          <Table head={['Code', 'Bank', 'Bank branch', 'IFSC', 'Company account', 'Status']}>{data.map((b) => (
+            <tr key={b.id}><td className="td font-mono text-xs">{b.code}</td><td className="td font-semibold">{b.name}</td><td className="td">{b.branch_name || '—'}</td><td className="td font-mono text-xs">{b.ifsc || '—'}</td><td className="td font-mono text-xs">{b.account_no || '—'}</td>
+              <td className="td"><Badge tone={b.active ? 'good' : 'neutral'} label={b.active ? 'Active' : 'Inactive'} /></td></tr>))}</Table>)}
+      </Card>
+    </>
+  );
+}
+
 function Backups() {
   const { toast, fail } = useToast();
   const { data, reload } = useApi<any[]>('/backups');
@@ -165,9 +181,9 @@ export default function Settings() {
   if (!can('settings', 'edit')) return <Card><Empty icon={ShieldAlert} title="Read-only access" hint="Only roles with edit permission can change system settings." /></Card>;
   return (
     <>
-      <PageHeader title="System Settings" icon={Cog} subtitle="Company and branch masters (synced from the ERP), SMTP email, backups and the audit trail." actions={<span className="muted flex items-center gap-1.5 text-xs"><ShieldCheck className="size-4 text-emerald-600" />Every change here is audited</span>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'company', label: 'Company Profile' }, { key: 'branches', label: 'Branch Master' }, { key: 'smtp', label: 'SMTP Email' }, { key: 'backup', label: 'Backup & Restore' }, { key: 'audit', label: 'Audit Trail' }]} />
-      {tab === 'company' && <Company />}{tab === 'branches' && <Branches />}{tab === 'smtp' && <Smtp />}{tab === 'backup' && <Backups />}{tab === 'audit' && <Audit />}
+      <PageHeader title="System Settings" icon={Cog} subtitle="Company, branch and bank masters (synced from the ERP), SMTP email, backups and the audit trail." actions={<span className="muted flex items-center gap-1.5 text-xs"><ShieldCheck className="size-4 text-emerald-600" />Every change here is audited</span>} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'company', label: 'Company Master' }, { key: 'branches', label: 'Branch Master' }, { key: 'banks', label: 'Bank Master' }, { key: 'smtp', label: 'SMTP Email' }, { key: 'backup', label: 'Backup & Restore' }, { key: 'audit', label: 'Audit Trail' }]} />
+      {tab === 'company' && <Company />}{tab === 'branches' && <Branches />}{tab === 'banks' && <Banks />}{tab === 'smtp' && <Smtp />}{tab === 'backup' && <Backups />}{tab === 'audit' && <Audit />}
     </>
   );
 }
