@@ -1,7 +1,7 @@
 {
-  "name": "ZKC INDIA HRMS",
-  "short_name": "ZKC HRMS",
-  "description": "Attendance, leave, gate pass, expenses, payslips and approvals for ZKC INDIA employees.",
+  "name": "INDO HRMS",
+  "short_name": "INDO HRMS",
+  "description": "Attendance, leave, gate pass, expenses, payslips and approvals for employees.",
   "id": "/m",
   "start_url": "/m",
   "scope": "/",

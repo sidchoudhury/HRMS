@@ -1,4 +1,4 @@
-# ZKC INDIA HRMS
+# INDO HRMS
 
 Enterprise HRMS for ZKC INDIA — React 19 + TypeScript + Vite + Tailwind CSS v4 front end, Express API (`server.ts`) and a persistent SQLite database (`node:sqlite`).
 

@@ -25,7 +25,7 @@ export default function Copilot() {
   const off = status.data && !status.data.configured;
   return (
     <>
-      <PageHeader title="ZKC HR Copilot" badge="AI" icon={Sparkles} subtitle="Ask about your leave, attendance, company policies and payroll rules. Answers use only data you are allowed to see." />
+      <PageHeader title="INDO HR Copilot" badge="AI" icon={Sparkles} subtitle="Ask about your leave, attendance, company policies and payroll rules. Answers use only data you are allowed to see." />
       {off && <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"><TriangleAlert className="mt-0.5 size-4 shrink-0" /><span><b>AI is not configured on this server.</b> An administrator must set the <code className="rounded bg-black/10 px-1">GEMINI_API_KEY</code> environment variable and restart. The key stays on the server and is never sent to the browser.</span></div>}
       <Card className="flex h-[calc(100vh-15rem)] min-h-96 flex-col overflow-hidden">
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -46,7 +46,7 @@ export default function Copilot() {
           <div ref={end} />
         </div>
         <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex gap-2 border-t border-slate-100 p-3 dark:border-slate-800">
-          <input aria-label="Message" className="input" placeholder={off ? 'AI is not configured' : 'Ask ZKC HR Copilot…'} disabled={!!off} value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
+          <input aria-label="Message" className="input" placeholder={off ? 'AI is not configured' : 'Ask INDO HR Copilot…'} disabled={!!off} value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
           <Button type="submit" icon={Send} loading={busy} disabled={!!off || !text.trim()}>Send</Button>
         </form>
       </Card>

@@ -76,8 +76,8 @@ function Shell({ children }: { children: ReactNode }) {
       <div className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col bg-slate-50 shadow-xl dark:bg-slate-950">
         <header className="sticky top-0 z-30 flex h-14 items-center gap-2 bg-emerald-700 px-3 text-white" style={{ paddingTop: 'env(safe-area-inset-top)', height: 'calc(3.5rem + env(safe-area-inset-top))' }}>
           {sub ? <button aria-label="Back" onClick={() => nav(-1)} className="grid size-9 place-items-center rounded-full active:bg-white/15"><ChevronLeft className="size-5" /></button>
-            : <span className="grid size-9 place-items-center rounded-xl bg-white/15 text-sm font-extrabold">Z</span>}
-          <div className="min-w-0 flex-1"><p className="truncate text-[15px] leading-tight font-bold">{root ? 'ZKC INDIA HRMS' : title}</p>{root && <p className="truncate text-[11px] text-emerald-100">{user!.designation ?? titleCase(user!.role)}{user!.code ? ` · ${user!.code}` : ''}</p>}</div>
+            : <span className="grid size-9 place-items-center rounded-xl bg-white/15 text-sm font-extrabold">I</span>}
+          <div className="min-w-0 flex-1"><p className="truncate text-[15px] leading-tight font-bold">{root ? 'INDO HRMS' : title}</p>{root && <p className="truncate text-[11px] text-emerald-100">{user!.designation ?? titleCase(user!.role)}{user!.code ? ` · ${user!.code}` : ''}</p>}</div>
           <Link to="/m/notifications" aria-label={`Notifications${notif.data?.unread ? ` (${notif.data.unread} unread)` : ''}`} className="relative grid size-10 place-items-center rounded-full active:bg-white/15">
             <Bell className="size-5" />{!!notif.data?.unread && <span className="absolute top-1 right-1 grid min-w-4.5 place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold">{notif.data.unread > 9 ? '9+' : notif.data.unread}</span>}
           </Link>
@@ -498,7 +498,7 @@ function More() {
       {!standalone && (
         <div className="card flex gap-3 p-4"><Smartphone className="size-5 shrink-0 text-emerald-600" /><p className="text-xs text-slate-600 dark:text-slate-300"><b>Install this app:</b> on Android Chrome open the ⋮ menu → “Add to Home screen”. On iPhone Safari tap Share → “Add to Home Screen”. It then opens full-screen like a native app.</p></div>
       )}
-      <p className="muted text-center text-[11px]">{company.name || 'ZKC INDIA'} HRMS · Mobile</p>
+      <p className="muted text-center text-[11px]">INDO HRMS · Mobile</p>
       <ChangePassword open={pw} onClose={() => setPw(false)} />
     </>
   );

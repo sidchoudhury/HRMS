@@ -1,4 +1,4 @@
-// ZKC INDIA HRMS — Express server: REST API + Vite middleware (dev) / static dist (production)
+// INDO HRMS — Express server: REST API + Vite middleware (dev) / static dist (production)
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import path from 'node:path';
@@ -68,7 +68,7 @@ if (PROD) {
 }
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`ZKC INDIA HRMS running at http://localhost:${PORT}  (${PROD ? 'production' : 'development'})`);
+  console.log(`INDO HRMS running at http://localhost:${PORT}  (${PROD ? 'production' : 'development'})`);
   console.log(`Database: ${DB_FILE}`);
   console.log(`Demo accounts: ${DEMO_DISABLED ? 'disabled' : 'enabled'}`);
 });

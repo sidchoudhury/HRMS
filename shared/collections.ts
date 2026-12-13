@@ -523,7 +523,7 @@ export const MODULES: ModuleDef[] = [
   { key: 'helpdesk', label: 'Helpdesk & Grievance', section: 'Support & Exit' },
   { key: 'exit', label: 'Resignation & Exit', section: 'Support & Exit' },
   { key: 'reports', label: 'Reports & Export Manager', section: 'Admin & Intelligence' },
-  { key: 'copilot', label: 'ZKC HR Copilot', section: 'Admin & Intelligence' },
+  { key: 'copilot', label: 'INDO HR Copilot', section: 'Admin & Intelligence' },
   { key: 'permissions', label: 'Role Permissions', section: 'Admin & Intelligence' },
   { key: 'settings', label: 'System Settings', section: 'Admin & Intelligence' },
 ];

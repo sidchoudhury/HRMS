@@ -1,4 +1,4 @@
-// ZKC INDIA HRMS service worker: caches the app shell only. API responses are never cached — HR data always comes live from the server.
+// INDO HRMS service worker: caches the app shell only. API responses are never cached — HR data always comes live from the server.
 const CACHE = 'zkc-hrms-shell-v1';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/favicon.svg', '/icons/icon-192.png']).catch(() => {}))); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

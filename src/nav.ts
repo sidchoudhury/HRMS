@@ -63,7 +63,7 @@ export function buildNav(role: Role): NavSection[] {
     ] },
     { title: 'Admin & Intelligence', items: [
       { label: 'Reports & Export Manager', path: '/reports', module: 'reports', icon: BarChart3 },
-      { label: 'ZKC HR Copilot', path: '/copilot', module: 'copilot', icon: Sparkles, badge: 'AI' },
+      { label: 'INDO HR Copilot', path: '/copilot', module: 'copilot', icon: Sparkles, badge: 'AI' },
       { label: 'Role Permissions', path: '/permissions', module: 'permissions', icon: ShieldCheck },
       { label: 'System Settings', path: '/settings', module: 'settings', icon: Settings },
     ] },

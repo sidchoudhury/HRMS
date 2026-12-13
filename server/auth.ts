@@ -227,7 +227,7 @@ authRouter.post('/forgot', async (req, res) => {
     run('INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES (?,?,?,?)', id, row.id, sha(tok), new Date(Date.now() + 3600e3).toISOString());
     const link = `${req.protocol}://${req.headers.host}/login?reset=${id}.${tok}`;
     try {
-      emailed = await sendMail(row.email, 'ZKC INDIA HRMS — password reset', `Hello ${row.name ?? ''},\n\nUse this link within 60 minutes to reset your password:\n${link}\n\nIf you did not request this, ignore this email.`);
+      emailed = await sendMail(row.email, 'INDO HRMS — password reset', `Hello ${row.name ?? ''},\n\nUse this link within 60 minutes to reset your password:\n${link}\n\nIf you did not request this, ignore this email.`);
     } catch { emailed = false; }
     audit(null, 'PASSWORD_RESET_REQUESTED', 'user', row.id, { emailed }, { ip: clientIp(req) });
     if (!emailed) for (const a of all("SELECT id FROM users WHERE role IN ('super_admin','hr') AND status = 'active' AND id != ?", row.id)) notifyUser(a.id, 'Password reset requested', `${row.name ?? row.email} asked for a password reset. Issue a temporary password from Employees.`, '/employees');

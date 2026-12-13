@@ -1,4 +1,4 @@
-// ZKC INDIA HRMS — artifact preview. The whole backend (Express routes + SQLite) runs inside this page;
+// INDO HRMS — artifact preview. The whole backend (Express routes + SQLite) runs inside this page;
 // data is saved in this browser's IndexedDB only.
 import './shims/globals.ts';
 import { files, dirty, removed } from './shims/fs.ts';

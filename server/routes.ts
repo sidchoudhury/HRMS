@@ -699,7 +699,7 @@ api.put('/settings/smtp', h((req, res) => {
 api.post('/settings/smtp/test', h(async (req, res) => {
   need(req.user, 'settings', 'edit');
   try {
-    const sent = await sendMail(req.user.email, 'ZKC INDIA HRMS — SMTP test', 'SMTP is configured correctly for ZKC INDIA HRMS.');
+    const sent = await sendMail(req.user.email, 'INDO HRMS — SMTP test', 'SMTP is configured correctly for INDO HRMS.');
     if (!sent) bad('Save an SMTP host first.');
   } catch (e) {
     if (e instanceof HttpError) throw e;
@@ -1197,7 +1197,7 @@ api.get('/reports/:type', h((req, res) => {
 }));
 
 // ───────── AI proxy (key stays on the server) ─────────
-const aiClient = () => { const key = process.env.GEMINI_API_KEY; if (!key) throw new HttpError(503, 'AI is not configured. Set GEMINI_API_KEY on the server to enable ZKC HR Copilot and card OCR.'); return new GoogleGenAI({ apiKey: key }); };
+const aiClient = () => { const key = process.env.GEMINI_API_KEY; if (!key) throw new HttpError(503, 'AI is not configured. Set GEMINI_API_KEY on the server to enable INDO HR Copilot and card OCR.'); return new GoogleGenAI({ apiKey: key }); };
 const AI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 api.get('/ai/status', h((_req, res) => res.json({ configured: !!process.env.GEMINI_API_KEY, model: AI_MODEL })));
 api.post('/ai/copilot', h(async (req, res) => {
@@ -1217,7 +1217,7 @@ api.post('/ai/copilot', h(async (req, res) => {
     const r = await ai.models.generateContent({
       model: AI_MODEL,
       contents: msgs.map((m: Row) => ({ role: m.role, parts: [{ text: String(m.text).slice(0, 4000) }] })),
-      config: { temperature: 0.3, systemInstruction: `You are ZKC HR Copilot, the HR assistant inside ZKC INDIA HRMS. Answer concisely and practically for an Indian workplace (Odisha).
+      config: { temperature: 0.3, systemInstruction: `You are INDO HR Copilot, the HR assistant inside INDO HRMS. Answer concisely and practically for an Indian workplace (Odisha).
 Use ONLY the JSON context for facts about this user and company; if something is not in the context say you don't have that data and point to the relevant HRMS module. Never reveal other employees' personal or salary data. Statutory explanations (PF, ESI, PT, TDS, gratuity, leave) are general guidance, not legal advice.
 CONTEXT: ${JSON.stringify(ctx)}` },
     });

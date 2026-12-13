@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "ZKC INDIA HRMS - Enterprise Human Resource Management System",
+  "description": "INDO HRMS - Enterprise Human Resource Management System",
   "engines": {
     "node": ">=22.18"
   },

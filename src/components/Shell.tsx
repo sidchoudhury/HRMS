@@ -12,10 +12,10 @@ import { Avatar, Button, Field, Modal } from './ui.tsx';
 
 export const Logo = ({ compact }: { compact?: boolean }) => (
   <div className="flex items-center gap-2.5">
-    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-sm font-black tracking-tight text-white shadow-sm">ZKC</div>
+    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-[11px] font-black tracking-tight text-white shadow-sm">INDO</div>
     {!compact && (
       <div className="leading-tight">
-        <div className="flex items-center gap-1.5 text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-white">ZKC INDIA <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">HRMS</span></div>
+        <div className="flex items-center gap-1.5 text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-white">INDO <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">HRMS</span></div>
         <div className="muted text-[10px] font-medium">Enterprise Human Resources</div>
       </div>
     )}

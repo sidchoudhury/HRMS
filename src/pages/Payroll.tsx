@@ -42,7 +42,7 @@ export function PayslipDoc({ slip }: { slip: any }) {
         <div><p className="font-bold">Payment details</p>{slip.payment_status === 'paid' ? <p>{slip.payment_mode} · Ref: <b>{slip.payment_ref}</b> · {fmtDate(slip.payment_date)}</p> : <p className="text-slate-600">Payment not yet recorded.</p>}</div>
         <div><p className="font-bold">Employer contributions (not deducted)</p><p>PF: ₹{num(d.employer.pf)} · ESI (3.25%): ₹{num(d.employer.esi)}</p></div>
       </div>
-      <div className="mt-8 flex items-end justify-between text-[11px]"><p className="text-slate-500">This is a system-generated payslip from ZKC INDIA HRMS.</p><div className="text-center"><div className="mb-1 w-44 border-b border-slate-500" /><p className="font-semibold">{c.signatory_name || 'Authorised Signatory'}</p><p className="text-slate-600">{c.signatory_title}</p></div></div>
+      <div className="mt-8 flex items-end justify-between text-[11px]"><p className="text-slate-500">This is a system-generated payslip from INDO HRMS.</p><div className="text-center"><div className="mb-1 w-44 border-b border-slate-500" /><p className="font-semibold">{c.signatory_name || 'Authorised Signatory'}</p><p className="text-slate-600">{c.signatory_title}</p></div></div>
     </div>
   );
 }
