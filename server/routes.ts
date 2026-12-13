@@ -14,6 +14,7 @@ import { ROLES, MODULES, COLLECTION_MAP } from '../shared/collections.ts';
 import type { Role } from '../shared/collections.ts';
 import { punchIn, punchOut, balances, ensureBalances, getRules, DEFAULT_RULES, shiftFor, holidaySet, processPayroll, validatePayment, computeFnf, recs } from './domain.ts';
 import { pendingApprovals, insertRecord } from './engine.ts';
+import { purgeDemoData } from './purge.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const api = express.Router();
@@ -712,6 +713,19 @@ api.post('/backups', h((req, res) => {
   const b = createBackup('manual');
   audit(req.user, 'BACKUP_CREATED', 'backup', b.name, { size: b.size }, { ip: req.ip });
   res.status(201).json(b);
+}));
+api.get('/system/demo-data', h((req, res) => {
+  need(req.user, 'settings', 'view');
+  const n = (sql: string) => Number(get(sql)!.c);
+  res.json({ removed: getSetting<boolean>('demo_data_removed', false),
+    sample_employees: n("SELECT count(*) c FROM employees WHERE id GLOB 'emp_emp0[0-9][0-9]' AND id NOT IN ('emp_emp001','emp_emp002','emp_emp003','emp_emp004','emp_emp005')"),
+    demo_logins: n('SELECT count(*) c FROM users WHERE is_demo = 1') });
+}));
+api.post('/system/purge-demo-data', h((req, res) => {
+  need(req.user, 'settings', 'edit');
+  if (req.user.role !== 'super_admin') forbid('Only a Super Admin can remove demo data.');
+  if (req.body?.confirm !== 'REMOVE DEMO DATA') bad('Type REMOVE DEMO DATA to confirm.');
+  res.json(purgeDemoData(req.user, { ip: req.ip }));
 }));
 api.get('/backups/:name/download', h((req, res) => {
   need(req.user, 'settings', 'edit');

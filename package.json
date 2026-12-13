@@ -11,6 +11,7 @@
     "dev": "tsx server.ts",
     "build": "vite build",
     "start": "NODE_ENV=production node server.ts",
+    "purge-demo": "node scripts/purge-demo.ts",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit"
   },

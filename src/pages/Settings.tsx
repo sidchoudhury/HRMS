@@ -111,6 +111,10 @@ function Backups() {
   const { data, reload } = useApi<any[]>('/backups');
   const [busy, setBusy] = useState(false);
   const [restore, setRestore] = useState<{ name: string; confirm: string } | null>(null);
+  const { user } = useAuth();
+  const demo = useApi<{ removed: boolean; sample_employees: number; demo_logins: number }>('/system/demo-data');
+  const [purge, setPurge] = useState<string | null>(null);
+  const doPurge = async () => { setBusy(true); try { const r = await api.post('/system/purge-demo-data', { confirm: purge }); const n = Object.values(r.removed as Record<string, number>).reduce((a, b) => a + b, 0); toast(`Demo data removed (${n} rows). Backup: ${r.backup}`); setPurge(null); reload(); demo.reload(); } catch (e) { fail(e); } finally { setBusy(false); } };
   const create = async () => { setBusy(true); try { const r = await api.post('/backups'); toast(`Backup created: ${r.name}`); reload(); } catch (e) { fail(e); } finally { setBusy(false); } };
   const doRestore = async () => { setBusy(true); try { await api.post(`/backups/${restore!.name}/restore`, { confirm: restore!.confirm }); toast('Database restored. Reloading…'); setTimeout(() => window.location.reload(), 1200); } catch (e) { fail(e); } finally { setBusy(false); } };
   return (
@@ -121,6 +125,15 @@ function Backups() {
             <tr key={b.name}><td className="td font-mono text-xs">{b.name}</td><td className="td">{fmtDateTime(b.created_at)}</td><td className="td">{(b.size / 1024).toFixed(0)} KB</td>
               <td className="td"><div className="flex justify-end gap-1.5"><Button size="sm" variant="secondary" icon={Download} onClick={() => downloadFile(`/backups/${b.name}/download`, b.name).catch(fail)}>Download</Button><Button size="sm" variant="softDanger" icon={RotateCcw} onClick={() => setRestore({ name: b.name, confirm: '' })}>Restore</Button></div></td></tr>))}</Table>)}
       </Card>
+      {user?.role === 'super_admin' && demo.data && (
+        <Card className="mt-4 overflow-hidden" data-testid="demo-data-card"><CardHeader icon={ShieldAlert} title="Demo data" subtitle={demo.data.removed && !demo.data.sample_employees ? 'No sample data is present in this database.' : `${demo.data.sample_employees} sample employee profile(s) and their sample records are present.`}
+          actions={<Button size="sm" variant="softDanger" data-testid="purge-demo-btn" onClick={() => setPurge('')}>Remove demo data</Button>} />
+          <p className="muted px-5 pt-3 pb-4 text-sm">Removes the sample staff (EMP006–EMP012), every attendance, leave, payslip, document, GPS and request record belonging to demo or sample profiles, and the sample assets, lab tools and welcome announcement. Real employees, masters, branches and the audit trail are not touched. A backup is taken first.{demo.data.demo_logins ? ' The demo login accounts stay available until DISABLE_DEMO_ACCOUNTS=true is set.' : ''}</p>
+        </Card>)}
+      <Modal open={purge !== null} onClose={() => setPurge(null)} size="sm" title="Remove demo data" footer={<><Button variant="secondary" onClick={() => setPurge(null)}>Cancel</Button><Button variant="danger" loading={busy} disabled={purge !== 'REMOVE DEMO DATA'} onClick={doPurge}>Remove now</Button></>}>
+        <div className="space-y-3 text-sm"><p>All records belonging to the demo and sample profiles will be <b>permanently deleted</b>. A safety backup of the current database is taken first, so this can be undone with Restore.</p>
+          <Field label="Type REMOVE DEMO DATA to confirm"><input className="input font-mono" data-testid="purge-demo-confirm" value={purge ?? ''} onChange={(e) => setPurge(e.target.value)} /></Field></div>
+      </Modal>
       <Modal open={!!restore} onClose={() => setRestore(null)} size="sm" title="Restore database" footer={<><Button variant="secondary" onClick={() => setRestore(null)}>Cancel</Button><Button variant="danger" loading={busy} disabled={restore?.confirm !== 'RESTORE'} onClick={doRestore}>Restore now</Button></>}>
         {restore && <div className="space-y-3 text-sm"><p>This replaces <b>all current data</b> with the contents of <span className="font-mono text-xs">{restore.name}</span>. Changes made after that backup will be lost. A safety backup of the current database is taken first.</p>
           <Field label="Type RESTORE to confirm"><input className="input font-mono" value={restore.confirm} onChange={(e) => setRestore({ ...restore, confirm: e.target.value })} /></Field></div>}

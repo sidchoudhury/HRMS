@@ -52,7 +52,7 @@ async function boot(): Promise<void> {
   status('Loading database engine…');
   await Promise.all([initSql(), loadFiles()]);
   const firstRun = files.size === 0;
-  status(firstRun ? 'Creating the demo database (first visit takes a few seconds)…' : 'Opening your saved data…');
+  status(firstRun ? 'Creating the database (first visit takes a few seconds)…' : 'Opening your saved data…');
   await new Promise((r) => setTimeout(r, 30));
   const db = await import('../server/db.ts');
   const { HttpError } = await import('../server/util.ts');
@@ -63,6 +63,10 @@ async function boot(): Promise<void> {
   DB_FILE = db.DB_FILE;
   db.openDb();
   bootstrap();
+  // Preview data saved by an earlier version still holds the old sample content: remove it once (a backup is taken first).
+  if (!db.getSetting<boolean>('demo_data_removed', false)) {
+    try { (await import('../server/purge.ts')).purgeDemoData(null); } catch (e) { console.warn('Demo data was not removed:', e); }
+  }
   await saveNow();
 
   const app = express();

@@ -28,6 +28,17 @@ Configuration (see `.env.example`): `PORT`, `HRMS_DATA_DIR` (default `./data`), 
 
 Set `DISABLE_DEMO_ACCOUNTS=true` before going live: the panel disappears and the demo logins are blocked.
 
+## No sample data
+
+A new database contains no sample business data: no sample staff, attendance history, assets, lab tools or announcements. It holds only configuration (the three branches, the default shift, public holidays, policy defaults, birthday templates) and, while demo accounts are enabled, one bare profile per demo login (no phone, date of birth, bank, PAN, Aadhaar or UAN). With `DISABLE_DEMO_ACCOUNTS=true` a new database has no employees at all, only the bootstrap administrator.
+
+Databases created by an earlier version still hold the old sample content. Remove it either way:
+
+- **System Settings → Backup & Restore → Remove demo data** (Super Admin only, typed confirmation), or
+- `npm run purge-demo` with the server stopped.
+
+Both take a `VACUUM INTO` backup first, then delete the sample staff EMP006–EMP012 and every attendance, leave, payslip, document, GPS, notification and request record that belongs to a demo or sample profile, plus the sample assets, lab tools and welcome announcement. Employees you added, their records, masters, branches and the audit trail are kept, and the removal itself is audited (`DEMO_DATA_REMOVED`). The five demo logins are kept while demo accounts are enabled and removed as well when `DISABLE_DEMO_ACCOUNTS=true`.
+
 ## Structure
 
 - `shared/collections.ts` — single source of truth for workflow collections (fields, state transitions, RBAC modules, default permission matrix), used by both server and client.

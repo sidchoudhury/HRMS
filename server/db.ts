@@ -142,7 +142,8 @@ export function backupPath(name: string): string {
 }
 export function createBackup(label = 'manual'): { name: string; size: number } {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const name = `zkc_hrms_${stamp}_${label.replace(/[^a-z0-9]/gi, '')}.sqlite`;
+  let name = `zkc_hrms_${stamp}_${label.replace(/[^a-z0-9]/gi, '')}.sqlite`;
+  for (let i = 2; fs.existsSync(backupPath(name)); i++) name = `zkc_hrms_${stamp}_${label.replace(/[^a-z0-9]/gi, '')}${i}.sqlite`; // two backups within the same second
   const file = backupPath(name);
   _db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
   return { name, size: fs.statSync(file).size };
