@@ -19,7 +19,26 @@ process.env.HRMS_DATA_DIR ||= '/tmp/indo-hrms';
 process.env.HRMS_JOURNAL = 'delete';
 process.env.NODE_ENV ||= 'production';
 
-const URL_ = process.env.HRMS_DATABASE_URL || process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.POSTGRES_PRISMA_URL || '';
+/** every name Vercel, Neon or a person might give the connection string; a value pasted with quotes or spaces is cleaned */
+const URL_NAMES = ['HRMS_DATABASE_URL', 'DATABASE_URL', 'POSTGRES_URL', 'POSTGRES_PRISMA_URL', 'DATABASE_URL_UNPOOLED', 'POSTGRES_URL_NON_POOLING', 'NEON_DATABASE_URL', 'PG_URL'];
+function findUrl(): string {
+  for (const n of URL_NAMES) {
+    const v = (process.env[n] || '').trim().replace(/^["']|["']$/g, '').trim();
+    if (/^postgres(ql)?:\/\//i.test(v)) return v;
+  }
+  const { PGHOST, PGUSER, PGPASSWORD, PGDATABASE } = process.env;   // Neon also provides the parts separately
+  if (PGHOST && PGUSER && PGPASSWORD) return `postgresql://${encodeURIComponent(PGUSER)}:${encodeURIComponent(PGPASSWORD)}@${PGHOST}/${PGDATABASE || 'neondb'}?sslmode=require`;
+  return '';
+}
+const URL_ = findUrl();
+/** names only (never values), so the error can say what the deployment actually received */
+function dbHint(): string {
+  const seen = Object.keys(process.env).filter((k) => /DATABASE|POSTGRES|^PG|NEON/i.test(k));
+  const bad = URL_NAMES.filter((n) => process.env[n] !== undefined);
+  return seen.length
+    ? `This deployment has ${seen.join(', ')}${bad.length ? ` but ${bad.join(', ')} does not start with postgres:// or postgresql://` : ''}. Check the value, then redeploy.`
+    : `This deployment (${process.env.VERCEL_ENV || 'unknown'} environment) has no database variable. Add DATABASE_URL for the ${process.env.VERCEL_ENV || 'Production'} environment in Project → Settings → Environment Variables, then redeploy (a new variable only reaches new deployments).`;
+}
 const LOCK = 7702;                 // the ERP uses 7701
 const KEEP_BACKUPS = 15;
 const ERP_CHECK_MS = 60_000;
@@ -194,7 +213,7 @@ let queue: Promise<unknown> = Promise.resolve();
 
 async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = req.url || '/';
-  if (!URL_) { res.statusCode = 503; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ error: 'Database is not connected. Connect the Postgres database (DATABASE_URL) to this Vercel project.' })); return; }
+  if (!URL_) { res.statusCode = 503; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ error: 'Database is not connected. ' + dbHint() })); return; }
   await (ready ||= ensureSchema().catch((e) => { ready = null; throw e; }));
   await autoErpSync().catch((e) => console.error('[cloud] ERP auto-sync skipped:', e));
   const exclusive = !READ.has(req.method || 'GET') && !NO_LOCK.test(url);
@@ -217,12 +236,23 @@ async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   realEnd(...(ended ?? []));
 }
 
+/** a plain explanation when the database itself cannot be reached (never echoes the connection string) */
+function dbError(e: unknown): string {
+  const err = e as { code?: string; message?: string };
+  const m = String(err?.message || ''), c = String(err?.code || '');
+  if (c === '28P01' || /password authentication failed/i.test(m)) return 'Database password rejected. Copy DATABASE_URL again from the ERP project (the password may have been changed), then redeploy.';
+  if (c === '3D000' || /database .* does not exist/i.test(m)) return 'The database name in DATABASE_URL does not exist. Copy DATABASE_URL again from the ERP project, then redeploy.';
+  if (['ENOTFOUND', 'EAI_AGAIN'].includes(c)) return 'The database host in DATABASE_URL was not found. Copy the full DATABASE_URL again from the ERP project, then redeploy.';
+  if (['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET'].includes(c) || /timeout|terminated unexpectedly/i.test(m)) return 'The database could not be reached just now. Please try again in a minute.';
+  if (/ssl|certificate/i.test(m)) return 'Database SSL connection failed. Make sure DATABASE_URL ends with ?sslmode=require, then redeploy.';
+  return '';
+}
 export default function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   // one request at a time per function instance: the engine is synchronous and shares one database connection
   const run = queue.then(() => serve(req, res)).catch((e) => {
     console.error('[cloud] request failed:', e);
     if (!res.headersSent) { res.statusCode = 500; res.setHeader('content-type', 'application/json'); }
-    if (!res.writableEnded) (Object.getPrototypeOf(res).end as (...a: unknown[]) => void).call(res, JSON.stringify({ error: 'Something went wrong on the server. The error has been logged.' }));
+    if (!res.writableEnded) (Object.getPrototypeOf(res).end as (...a: unknown[]) => void).call(res, JSON.stringify({ error: dbError(e) || 'Something went wrong on the server. The error has been logged.' }));
   });
   queue = run;
   return run;
