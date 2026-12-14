@@ -76,16 +76,31 @@ async function loadModules(): Promise<Mods> {
   return (mods = { dbm, app: createApiApp() as unknown as Mods['app'], erp, bootstrap });
 }
 
-/** ERP masters straight from the ERP tables in the shared database (null when the ERP tables are not there) */
+/** The ERP's database: ERP_DATABASE_URL when the HRMS has a database of its own, otherwise the shared one.
+ *  ERP tables are only ever read, inside READ ONLY transactions, so the HRMS cannot change ERP data. */
+const ERP_URL = (process.env.ERP_DATABASE_URL || '').trim().replace(/^["']|["']$/g, '').trim();
+let erpPool: pg.Pool | undefined;
+const erpDb = () => (ERP_URL ? (erpPool ||= new pg.Pool({ connectionString: ERP_URL, max: 2, idleTimeoutMillis: 10000 })) : db());
+async function erpRead(sql: string): Promise<any[]> {
+  const c = await erpDb().connect();
+  try {
+    await c.query('begin transaction read only');
+    const r = await c.query(sql);
+    await c.query('commit');
+    return r.rows;
+  } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+}
+
+/** ERP masters straight from the ERP tables (null when the ERP tables are not there) */
 async function readErpMasters(): Promise<Record<string, any> | null> {
   try {
-    const rows = (await db().query(`select k, v from erp_kv where v is not null and (k like 'd/branches/%' or k like 'd/banks/%' or k in ('m/settings/companies','m/settings/coCodes','w/_co'))`)).rows;
+    const rows = await erpRead(`select k, v from erp_kv where v is not null and (k like 'd/branches/%' or k like 'd/banks/%' or k in ('m/settings/companies','m/settings/coCodes','w/_co'))`);
     return (await loadModules()).erp.payloadFromErpRows(rows);
   } catch (e) { if ((e as { code?: string }).code === '42P01') return null; throw e; }
 }
 async function erpVersion(): Promise<string | null> {
   try {
-    const r = (await db().query(`select coalesce(max(ver),0)::text v from erp_kv where k like 'd/branches/%' or k like 'd/banks/%' or k in ('m/settings/companies','m/settings/coCodes','w/_co')`)).rows[0];
+    const r = (await erpRead(`select coalesce(max(ver),0)::text v from erp_kv where k like 'd/branches/%' or k like 'd/banks/%' or k in ('m/settings/companies','m/settings/coCodes','w/_co')`))[0];
     return r?.v ?? null;
   } catch (e) { if ((e as { code?: string }).code === '42P01') return null; throw e; }
 }
