@@ -1,5 +1,13 @@
 #!/bin/bash
-S=/tmp/claude-0/s/261280005210/scratchpad; cd /home/user/zkc-india-hrms
-pkill -f "^node server.ts" 2>/dev/null; rm -rf $S/mdata
-ENABLE_DEMO_ACCOUNTS=true HRMS_ISOLATED_DEMO=true NODE_ENV=production HRMS_DATA_DIR=$S/mdata PORT=3311 nohup node server.ts > $S/m.log 2>&1 &
-until curl -sf localhost:3311/api/v1/auth/demo-accounts >/dev/null; do :; done
+# Legacy end-to-end regression suite (126 API checks) against a throwaway server with synthetic demo accounts.
+#   bash tests/legacy/fresh-server.sh   (starts the server on :3311 with a temporary data folder, runs setup + e2e, stops it)
+set -e
+cd "$(dirname "$0")/../.."
+DATA=$(mktemp -d)
+ENABLE_DEMO_ACCOUNTS=true HRMS_ISOLATED_DEMO=true NODE_ENV=production HRMS_DATA_DIR=$DATA PORT=3311 node server.ts > "$DATA/server.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null; rm -rf "$DATA"' EXIT
+until curl -sf localhost:3311/api/health >/dev/null; do sleep 0.2; done
+export BASE=http://localhost:3311/api/v1
+node tests/legacy/setup.mjs >/dev/null
+node tests/legacy/e2e.mjs
