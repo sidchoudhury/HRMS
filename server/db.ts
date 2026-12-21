@@ -1,3 +1,4 @@
+import { clockNow } from './clock.ts';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -147,7 +148,7 @@ export function tx<T>(fn: () => T): T {
 }
 
 export const uid = (prefix = ''): string => (prefix ? prefix + '_' : '') + crypto.randomBytes(8).toString('hex');
-export const now = (): string => new Date().toISOString();
+export const now = (): string => clockNow().toISOString();
 
 export function getSetting<T>(key: string, fallback: T): T {
   const r = get('SELECT value FROM settings WHERE key = ?', key);

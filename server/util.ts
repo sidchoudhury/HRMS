@@ -1,3 +1,5 @@
+import { clockNow } from './clock.ts';
+import { isCalendarDate } from '../shared/dates.ts';
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { Role, Action, PermissionMatrix } from '../shared/collections.ts';
@@ -26,13 +28,13 @@ export type Handler = (req: Req, res: Response) => unknown;
 
 // ───────── IST helpers (the company operates in Asia/Kolkata) ─────────
 const IST_MS = 5.5 * 3600e3;
-export function ist(dt: Date = new Date()) {
+export function ist(dt: Date = clockNow()) {
   const s = new Date(dt.getTime() + IST_MS).toISOString();
   return { date: s.slice(0, 10), time: s.slice(11, 16), month: s.slice(0, 7), year: Number(s.slice(0, 4)) };
 }
 /** IST wall-clock date + HH:MM → UTC ISO string */
 export const istToIso = (date: string, time: string): string => new Date(new Date(`${date}T${time}:00.000Z`).getTime() - IST_MS).toISOString();
-export const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+export const isDate = isCalendarDate;
 export const isMonth = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 export const isTime = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 export const addDays = (date: string, n: number): string => new Date(Date.parse(date) + n * 864e5).toISOString().slice(0, 10);

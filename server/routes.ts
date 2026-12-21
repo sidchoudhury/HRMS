@@ -828,6 +828,7 @@ api.post('/payslips/:id/pay', h((req, res) => {
   if (p!.payment_status === 'paid') throw new HttpError(409, 'Payment is already recorded for this payslip.');
   if (p!.employee_id === u.employee_id) { audit(u, 'SELF_APPROVAL_BLOCKED', 'payslip', p!.id, { month: p!.month }); forbid('You cannot record your own salary payment. Another authorised payroll user must do this.'); }
   const pay = validatePayment(req.body ?? {});
+  if (pay.payment_date < `${p!.month}-01`) bad(`Payment date cannot be before the payroll month (${p!.month}).`);
   if (pay.payment_mode !== 'Cash Receipt' && get('SELECT id FROM payslips WHERE payment_ref = ? AND payment_mode != ?', pay.payment_ref, 'Cash Receipt')) bad('This bank reference is already recorded against another payslip.');
   tx(() => {
     run("UPDATE payslips SET payment_status = 'paid', payment_mode = ?, payment_ref = ?, payment_date = ?, paid_by = ?, paid_at = ? WHERE id = ?", pay.payment_mode, pay.payment_ref, pay.payment_date, u.name, now(), p!.id);
