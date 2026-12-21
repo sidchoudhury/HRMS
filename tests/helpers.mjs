@@ -18,7 +18,7 @@ export async function startServer(extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'indo-hrms-test-'));
   const port = await freePort();
   const env = { ...process.env, NODE_ENV: 'production', PORT: String(port), HRMS_DATA_DIR: dir, ENABLE_DEMO_ACCOUNTS: 'true', HRMS_ISOLATED_DEMO: 'true', HRMS_TEST_CLOCK: '1', JWT_SECRET: 'test-only-secret-' + port, ...extraEnv };
-  delete env.DATABASE_URL; delete env.GEMINI_API_KEY; delete env.ERP_SYNC_URL;
+  delete env.DATABASE_URL; delete env.GEMINI_API_KEY; if (!extraEnv.ERP_SYNC_URL) delete env.ERP_SYNC_URL;
   const proc = spawn(process.execPath, ['server.ts'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; proc.stdout.on('data', (d) => { log += d; }); proc.stderr.on('data', (d) => { log += d; });
   const base = `http://127.0.0.1:${port}`;

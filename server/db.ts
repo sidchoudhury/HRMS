@@ -137,6 +137,9 @@ const MIGRATIONS: { version: number; name: string; up: string }[] = [
       params TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unreviewed', created_by TEXT, created_at TEXT NOT NULL,
       reviewed_by TEXT, reviewed_at TEXT, review_notes TEXT);
     CREATE INDEX statutory_rules_lookup ON statutory_rules(kind, jurisdiction, effective_from);` },
+  { version: 3, name: 'idempotent ERP posting outbox for payroll journals', up: `
+    CREATE TABLE erp_postings (id TEXT PRIMARY KEY, idem_key TEXT NOT NULL UNIQUE, run_id TEXT NOT NULL, journal TEXT NOT NULL, status TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, external_ref TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 function runMigrations(): void {

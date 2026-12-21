@@ -14,9 +14,10 @@ import { ROLES, MODULES, COLLECTION_MAP } from '../shared/collections.ts';
 import type { Role } from '../shared/collections.ts';
 import { balances, ensureBalances, getRules, DEFAULT_RULES, shiftFor, holidaySet, processPayroll, validatePayment, computeFnf, recs } from './domain.ts';
 import { punchIn, punchOut, currentAttendance, shiftWindow } from './attendance.ts';
-import { pendingApprovals, insertRecord } from './engine.ts';
+import { pendingApprovals, insertRecord, getRec } from './engine.ts';
 import { purgeDemoData } from './purge.ts';
 import { listRules, reviewRule, addRuleVersion } from './statutory.ts';
+import { payrollJournal, postPayrollJournal, postingsFor } from './journal.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const api = express.Router();
@@ -139,14 +140,14 @@ export function createLifecycle(employeeId: string, doj: string, complete = fals
 }
 const mayGrant = (u: SessionUser, role: string): boolean => ROLES.includes(role as Role) && (u.role === 'super_admin' || (u.role === 'hr' && (role === 'employee' || role === 'manager')));
 
-api.post('/employees', h((req, res) => {
-  need(req.user, 'employees', 'create');
-  const e = cleanEmployee(req.body ?? {});
+/** Creates an employee with a login and lifecycle record. Shared by the employee form and candidate conversion. */
+function createEmployee(u: SessionUser, body: Row, ip: string | undefined): { id: string; code: string; temp_password: string } {
+  const e = cleanEmployee(body);
   checkBank(e.bank_name);
-  const role = str(req.body?.role) || 'employee';
-  if (!mayGrant(req.user, role)) forbid('Only the Super Administrator can grant HR, Finance or Super Administrator roles.');
+  const role = str(body.role) || 'employee';
+  if (!mayGrant(u, role)) forbid('Only the Super Administrator can grant HR, Finance or Super Administrator roles.');
   if (get('SELECT id FROM employees WHERE lower(email) = ?', e.email) || get('SELECT id FROM users WHERE lower(email) = ?', e.email)) bad('An employee with this email already exists.');
-  const out = tx(() => {
+  return tx(() => {
     const maxCode = all("SELECT code FROM employees WHERE code LIKE 'EMP%'").reduce((m, r) => Math.max(m, Number(String(r.code).slice(3)) || 0), 0);
     const id = uid('emp'), code = 'EMP' + String(maxCode + 1).padStart(3, '0'), t = now();
     run(`INSERT INTO employees (id, code, name, email, phone, gender, dob, doj, department, designation, branch_id, manager_id, shift_id, employment_type, status, monthly_gross,
@@ -158,10 +159,37 @@ api.post('/employees', h((req, res) => {
     run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,?,?,?,'active',1,?)", uid('usr'), e.email, id, role, hashPassword(pw), t);
     createLifecycle(id, e.doj);
     ensureBalances(id, ist().year);
-    audit(req.user, 'EMPLOYEE_CREATED', 'employee', id, { code, name: e.name, branch_id: e.branch_id, designation: e.designation, role }, { branch: e.branch_id, ip: req.ip });
+    audit(u, 'EMPLOYEE_CREATED', 'employee', id, { code, name: e.name, branch_id: e.branch_id, designation: e.designation, role }, { branch: e.branch_id, ip });
     return { id, code, temp_password: pw };
   });
+}
+api.post('/employees', h((req, res) => {
+  need(req.user, 'employees', 'create');
+  const out = createEmployee(req.user, req.body ?? {}, req.ip);
   res.status(201).json({ ...redactEmployee(req.user, get(`${EMP_SELECT} WHERE e.id = ?`, out.id)!), temp_password: out.temp_password });
+}));
+
+/** Hired candidate → employee. Idempotent: the candidate keeps the employee id, so a retry or double click returns the same employee. */
+api.post('/candidates/:id/convert', h((req, res) => {
+  const u = req.user;
+  need(u, 'employees', 'create');
+  need(u, 'recruitment', 'view');
+  const result = tx(() => {
+    const c = getRec('candidates', String(req.params.id));
+    if (!c || (c.branch_id && !isGlobal(u) && !inEmpScope(u, { branch_id: c.branch_id } as Row))) notFound('Candidate not found');
+    const linked = c!.data.employee_id ? empRow(String(c!.data.employee_id)) : undefined;
+    if (linked) return { id: linked.id as string, created: false, temp_password: undefined as string | undefined };
+    if (c!.status !== 'hired') throw new HttpError(409, `Only a hired candidate can become an employee (this candidate is “${c!.status}”).`);
+    const job = c!.data.job_id ? getRec('job-openings', String(c!.data.job_id)) : undefined;
+    const b = req.body ?? {};
+    const out = createEmployee(u, { name: c!.data.name, phone: c!.data.phone, personal_email: c!.data.email, designation: job?.data.title, department: job?.data.department,
+      branch_id: c!.branch_id ?? job?.branch_id, monthly_gross: c!.data.expected_ctc ?? 0, ...b }, req.ip);
+    c!.data.employee_id = out.id; c!.data.employee_code = out.code;
+    run('UPDATE records SET data = ?, updated_at = ? WHERE id = ?', JSON.stringify(c!.data), now(), c!.id);
+    audit(u, 'CANDIDATE_CONVERTED', 'candidates', c!.id, { employee: out.code }, { ip: req.ip });
+    return { id: out.id, created: true, temp_password: out.temp_password };
+  });
+  res.status(result.created ? 201 : 200).json({ ...redactEmployee(u, get(`${EMP_SELECT} WHERE e.id = ?`, result.id)!), temp_password: result.temp_password, already_converted: !result.created });
 }));
 
 api.patch('/employees/:id', h((req, res) => {
@@ -810,6 +838,16 @@ api.get('/payroll-runs/:id', h((req, res) => {
   const slips = all(`${SLIP_SQL} WHERE p.run_id = ? ${typeof b === 'string' && b && b !== 'all' ? 'AND p.branch_id = ?' : ''} ORDER BY e.code`, r!.id, ...(typeof b === 'string' && b && b !== 'all' ? [b] : []));
   res.json({ run: runView(r!), payslips: slips.map((s) => slipView(s)) });
 }));
+// ───────── Payroll accounting journal (balanced, idempotent ERP posting outbox; no live ERP write adapter) ─────────
+const financeOnly = (u: SessionUser) => { need(u, 'payroll', 'view'); if (!['super_admin', 'finance'].includes(u.role)) forbid('Payroll journals are restricted to Finance and the Super Administrator.'); };
+api.get('/payroll-runs/:id/journal', h((req, res) => { financeOnly(req.user); res.json({ journal: payrollJournal(String(req.params.id)), postings: postingsFor(String(req.params.id)) }); }));
+api.post('/payroll-runs/:id/journal/post', h((req, res) => {
+  financeOnly(req.user);
+  const p = postPayrollJournal(String(req.params.id));
+  audit(req.user, 'PAYROLL_JOURNAL_POST', 'payroll_run', String(req.params.id), { key: p.idem_key, status: p.status, attempts: p.attempts, ref: p.external_ref }, { ip: req.ip });
+  res.json(p);
+}));
+
 // ───────── Statutory payroll rules (effective-dated, reviewed) ─────────
 api.get('/statutory-rules', h((req, res) => {
   need(req.user, 'payroll', 'view');
