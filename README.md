@@ -98,6 +98,19 @@ Banks are matched by `code`; `branch_name`, `ifsc`, `account_no` (the company's 
 
 Every sync is written to the audit trail. Until the first sync, HRMS shows the three seeded branches.
 
+## Statutory payroll rules (review before use)
+
+PF, ESI, professional tax, income tax (TDS) and gratuity values are stored as **effective-dated rule versions** (Payroll → Statutory rules),
+each with a jurisdiction (India, or the branch's state for professional tax), an effective period, a cited source and a review record.
+
+- Upgrading creates the values this software has always used, marked **unreviewed**. Payroll can still be calculated, but it
+  **cannot be approved** until Finance or the Super Administrator has reviewed every rule the run used and recorded what they checked it against.
+- A month or state with no rule is **blocked** (for example a branch outside Odisha, or a month before April 2025). Nothing is guessed.
+- A change is added as a new version from a date (`POST /api/v1/statutory-rules`); the previous version ends the day before. Approved and paid
+  payslips are stored and never recalculated.
+- The seeded income-tax rule is FY 2025-26 (new regime) and is open-ended: confirm it for later financial years before approving.
+  Labour Welfare Fund, arrears and old-regime declarations are not modelled. These rules are not legal advice. A qualified payroll reviewer must confirm them before payroll is used for real.
+
 ## Optional integrations
 
 - **Copilot and business-card OCR** need `GEMINI_API_KEY`; calls are proxied by the server and the key never reaches the browser. Without it the UI shows a "not configured" state.

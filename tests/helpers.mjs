@@ -82,3 +82,12 @@ export async function makeShift(hr, data) {
   if (r.status !== 201) throw new Error('makeShift: ' + JSON.stringify(r.data));
   return r.data.id;
 }
+
+/** Synthetic payroll review: Finance marks every unreviewed statutory rule as reviewed (required before payroll approval). */
+export async function reviewRules(fin) {
+  const rules = (await fin.get('/statutory-rules')).data;
+  for (const r of rules.filter((x) => x.status === 'unreviewed')) {
+    const res = await fin.post(`/statutory-rules/${r.id}/review`, { notes: 'Synthetic test review against fixture values' });
+    if (res.status !== 200) throw new Error(`review failed: ${JSON.stringify(res.data)}`);
+  }
+}

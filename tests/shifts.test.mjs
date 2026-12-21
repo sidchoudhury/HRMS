@@ -2,7 +2,7 @@
 // missing punches, corrections across midnight, overtime, month boundary and payroll.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, makeEmployee, loginNew, makeShift } from './helpers.mjs';
+import { startServer, makeEmployee, loginNew, makeShift, reviewRules } from './helpers.mjs';
 
 let srv, hr, admin, fin, night, day, emp, me;
 test.before(async () => {
@@ -145,6 +145,7 @@ test('month boundary, missing-punch review gate and overtime pay in payroll', as
   assert.ok(ot, 'overtime earning line');
   assert.equal(ot.earned, Math.round(31000 / 31 / 8 * 2 * (full.data.attendance.overtime_minutes / 60)));
 
+  await reviewRules(fin);
   r = await admin.post(`/payroll-runs/${runId}/decision`, { action: 'approve' });
   assert.equal(r.status, 409, 'approval blocked until missing punches are acknowledged'); assert.match(r.data.error, /missing punch-out/);
   r = await admin.post(`/payroll-runs/${runId}/decision`, { action: 'approve', acknowledge_missing_punches: true });

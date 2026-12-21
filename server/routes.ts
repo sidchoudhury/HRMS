@@ -16,6 +16,7 @@ import { balances, ensureBalances, getRules, DEFAULT_RULES, shiftFor, holidaySet
 import { punchIn, punchOut, currentAttendance, shiftWindow } from './attendance.ts';
 import { pendingApprovals, insertRecord } from './engine.ts';
 import { purgeDemoData } from './purge.ts';
+import { listRules, reviewRule, addRuleVersion } from './statutory.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const api = express.Router();
@@ -809,6 +810,26 @@ api.get('/payroll-runs/:id', h((req, res) => {
   const slips = all(`${SLIP_SQL} WHERE p.run_id = ? ${typeof b === 'string' && b && b !== 'all' ? 'AND p.branch_id = ?' : ''} ORDER BY e.code`, r!.id, ...(typeof b === 'string' && b && b !== 'all' ? [b] : []));
   res.json({ run: runView(r!), payslips: slips.map((s) => slipView(s)) });
 }));
+// ───────── Statutory payroll rules (effective-dated, reviewed) ─────────
+api.get('/statutory-rules', h((req, res) => {
+  need(req.user, 'payroll', 'view');
+  if (!payrollWide(req.user)) forbid();
+  res.json(listRules());
+}));
+api.post('/statutory-rules', h((req, res) => {
+  const u = req.user;
+  need(u, 'payroll', 'edit');
+  const r = addRuleVersion(req.body ?? {}, u, isDate);
+  audit(u, 'STATUTORY_RULE_ADDED', 'statutory_rule', r.id as string, { kind: r.kind, jurisdiction: r.jurisdiction, effective_from: r.effective_from, source: r.source, params: r.params }, { ip: req.ip });
+  res.status(201).json(r);
+}));
+api.post('/statutory-rules/:id/review', h((req, res) => {
+  const u = req.user;
+  need(u, 'payroll', 'view');
+  const r = reviewRule(String(req.params.id), u, String(req.body?.notes ?? ''));
+  audit(u, 'STATUTORY_RULE_REVIEWED', 'statutory_rule', r.id as string, { kind: r.kind, jurisdiction: r.jurisdiction, effective_from: r.effective_from, notes: r.review_notes }, { ip: req.ip });
+  res.json(r);
+}));
 api.post('/payroll-runs/:id/decision', h((req, res) => {
   const u = req.user;
   need(u, 'payroll', 'approve');
@@ -821,6 +842,13 @@ api.post('/payroll-runs/:id/decision', h((req, res) => {
   const pendingMissing = Number(JSON.parse(r!.totals ?? '{}').missing_punches) || 0;
   if (approve && pendingMissing > 0 && req.body?.acknowledge_missing_punches !== true)
     throw new HttpError(409, `${pendingMissing} attendance day(s) in this payroll have a missing punch-out and are paid as loss of pay. Correct them and reprocess, or confirm you have reviewed them.`);
+  if (approve) {
+    // payroll review gate: every statutory rule the run used must have been reviewed by a named reviewer
+    const ruleIds = (JSON.parse(r!.totals ?? '{}').rule_ids ?? []) as string[];
+    if (!ruleIds.length) throw new HttpError(409, 'This payroll was calculated before statutory rules were versioned. Reprocess it, then approve.');
+    const open = ruleIds.map((id) => get('SELECT kind, jurisdiction, effective_from, status FROM statutory_rules WHERE id = ?', id)).filter((x) => !x || x.status !== 'reviewed');
+    if (open.length) throw new HttpError(409, `Payroll review required: ${open.length} statutory rule(s) used by this run have not been reviewed (${open.map((x) => x ? `${x.kind} ${x.jurisdiction}` : 'deleted rule').join(', ')}). Review them under Payroll → Statutory rules, then approve.`);
+  }
   const remarks = str(req.body?.remarks, 400);
   if (!approve && !remarks) bad('Give a reason for sending payroll back.');
   run('UPDATE payroll_runs SET status = ?, approved_by = ?, approved_at = ?, remarks = ? WHERE id = ?', approve ? 'approved' : 'rejected', u.id, now(), remarks || null, r!.id);

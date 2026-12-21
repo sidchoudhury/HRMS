@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isCalendarDate, impossibleDates } from '../shared/dates.ts';
-import { startServer, makeEmployee } from './helpers.mjs';
+import { startServer, makeEmployee, reviewRules } from './helpers.mjs';
 
 test('calendar validation rejects impossible days and keeps leap days', () => {
   for (const d of ['2025-02-30', '2025-02-29', '2023-02-29', '2025-04-31', '2025-06-31', '2025-13-01', '2025-00-10', '2025-01-00', '2025-1-5', '1899-12-31', '2025-02-28T00:00'])
@@ -34,6 +34,7 @@ test('API: impossible dates are refused everywhere; leap days accepted; a refuse
   r = await fin.post('/payroll-runs', { month: '2026-02' });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   const runId = r.data.id;
+  await reviewRules(fin);
   r = await admin.post(`/payroll-runs/${runId}/decision`, { action: 'approve' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const slip = (await fin.get(`/payroll-runs/${runId}`)).data.payslips.find((s) => s.employee_id === emp.id);

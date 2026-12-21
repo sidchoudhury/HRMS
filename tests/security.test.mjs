@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { startServer, makeEmployee, loginNew } from './helpers.mjs';
+import { startServer, makeEmployee, loginNew, reviewRules } from './helpers.mjs';
 import { smtpSink } from './smtp-sink.mjs';
 
 /** decode quoted-printable mail text */
@@ -72,6 +72,7 @@ test('approval separation: nobody approves their own leave, expense, payroll or 
   // payroll: super admin processes → cannot approve own run; finance cannot approve at all
   const runA = await admin.post('/payroll-runs', { month: '2026-02' });
   assert.equal(runA.status, 201);
+  await reviewRules(fin);
   assert.equal((await admin.post(`/payroll-runs/${runA.data.id}/decision`, { action: 'approve' })).status, 403);
   assert.equal((await fin.post(`/payroll-runs/${runA.data.id}/decision`, { action: 'approve' })).status, 403);
   const runF = await fin.post('/payroll-runs', { month: '2026-02' });         // reprocessed by finance

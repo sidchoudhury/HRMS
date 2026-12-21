@@ -5,6 +5,7 @@ import { bad, ist, isDate, isMonth, addDays, dow, DOW, daysBetween, monthDays, t
 import type { SessionUser } from './util.ts';
 import { LEAVE_TYPES } from '../shared/collections.ts';
 import { flagStalePunches } from './attendance.ts';
+import { rulesFor, professionalTax, monthlyTds, gratuity as gratuityCalc, type RuleSet } from './statutory.ts';
 
 export const recs = (collection: string, where = '', ...p: (string | number | null)[]): Row[] =>
   all(`SELECT * FROM records WHERE collection = ? ${where}`, collection, ...p).map((r) => ({ ...r, data: JSON.parse(r.data) }));
@@ -102,21 +103,12 @@ export function salaryStructure(gross: number) {
   const medical = Math.min(1250, rest); rest -= medical;
   return { basic, hra, conveyance, medical, special: round2(rest) };
 }
-/** Odisha professional tax: nil ≤ ₹1.6L p.a.; ₹125/month up to ₹3L; above ₹3L ₹200/month (₹300 in March) */
-export function professionalTax(annualGross: number, month: string): number {
-  if (annualGross <= 160000) return 0;
-  if (annualGross <= 300000) return 125;
-  return month.endsWith('-03') ? 300 : 200;
-}
-/** Monthly TDS estimate under the new tax regime (FY 2025-26 slabs, ₹75,000 standard deduction, 87A rebate up to ₹12L, 4% cess) */
-export function monthlyTds(annualGross: number): number {
-  const taxable = Math.max(0, annualGross - 75000);
-  if (taxable <= 1200000) return 0;
-  const slabs: [number, number][] = [[400000, 0], [400000, 0.05], [400000, 0.1], [400000, 0.15], [400000, 0.2], [400000, 0.25], [Infinity, 0.3]];
-  let left = taxable, tax = 0;
-  for (const [width, rate] of slabs) { const part = Math.min(left, width); tax += part * rate; left -= part; if (left <= 0) break; }
-  tax = Math.min(tax, taxable - 1200000); // marginal relief just above the rebate threshold
-  return Math.round((tax * 1.04) / 12);
+/** Statutory rules for an employee's payroll month, from the effective-dated rule table (blocked when none covers the month or state). */
+const branchState = (emp: Row): string => (get('SELECT state FROM branches WHERE id = ?', emp.branch_id)?.state as string) || 'state not set';
+export function employeeRules(emp: Row, month: string): RuleSet {
+  const days = monthDays(month);
+  const st = get('SELECT state FROM branches WHERE id = ?', emp.branch_id)?.state as string | undefined;
+  return rulesFor(days[days.length - 1], st);
 }
 
 export function computePayslip(emp: Row, month: string) {
@@ -173,12 +165,14 @@ export function computePayslip(emp: Row, month: string) {
   const earnedStd = earnings.slice(0, 5).reduce((t, e) => t + e.earned, 0);
   const grossEarned = earnings.reduce((t, e) => t + e.earned, 0);
   const earnedBasic = earnings[0].earned;
-  const pf = Math.round(Math.min(earnedBasic, 15000) * 0.12);
-  const esiApplicable = gross > 0 && gross <= 21000;
-  const esi = esiApplicable ? Math.ceil(earnedStd * 0.0075) : 0;
-  const pt = grossEarned > 0 ? professionalTax(gross * 12, month) : 0;
-  const tds = grossEarned > 0 ? Math.round(monthlyTds(gross * 12) * ratio) : 0;
-  const deductions = [{ label: 'Provident Fund (12% of Basic, wage ceiling ₹15,000)', amount: pf }, { label: 'ESI (0.75% of Gross)', amount: esi }, { label: 'Professional Tax (Odisha)', amount: pt }, { label: 'TDS (Income Tax)', amount: tds }]
+  const R = employeeRules(emp, month);
+  const pf = Math.round(Math.min(earnedBasic, R.pf.wage_ceiling) * R.pf.employee_rate);
+  const esiApplicable = gross > 0 && gross <= R.esi.gross_limit;
+  const esi = esiApplicable ? Math.ceil(earnedStd * R.esi.employee_rate) : 0;
+  const pt = grossEarned > 0 ? professionalTax(R.pt, gross * 12, month) : 0;
+  const tds = grossEarned > 0 ? Math.round(monthlyTds(R.tax, gross * 12) * ratio) : 0;
+  const pct = (r: number) => `${round2(r * 100)}%`;
+  const deductions = [{ label: `Provident Fund (${pct(R.pf.employee_rate)} of Basic, wage ceiling ₹${R.pf.wage_ceiling.toLocaleString('en-IN')})`, amount: pf }, { label: `ESI (${pct(R.esi.employee_rate)} of Gross)`, amount: esi }, { label: `Professional Tax (${branchState(emp)})`, amount: pt }, { label: 'TDS (Income Tax)', amount: tds }]
     .filter((d) => d.amount > 0 || d.label.startsWith('Provident'));
   let room = grossEarned - pf - esi - pt - tds;
   const loanEmis: { loan_id: string; amount: number }[] = [];
@@ -194,7 +188,8 @@ export function computePayslip(emp: Row, month: string) {
       pan: emp.pan, uan: emp.uan, esi_no: emp.esi_no, bank_name: emp.bank_name, bank_account: emp.bank_account, ifsc: emp.ifsc },
     month, attendance: st, monthly_gross: gross, earnings, deductions, loan_emis: loanEmis,
     lop_amount: Math.max(0, Math.round(gross - earnedStd)), gross_earned: grossEarned, total_deductions: totalDed, net, net_words: rupeesInWords(net),
-    employer: { pf: pf, esi: esiApplicable ? Math.ceil(earnedStd * 0.0325) : 0 },
+    employer: { pf: Math.round(Math.min(earnedBasic, R.pf.wage_ceiling) * R.pf.employer_rate), esi: esiApplicable ? Math.ceil(earnedStd * R.esi.employer_rate) : 0 },
+    rule_ids: R.ids, unreviewed_rules: R.unreviewed,
   };
 }
 
@@ -207,17 +202,28 @@ export function processPayroll(month: string, user: SessionUser): Row {
     const days = monthDays(month);
     const emps = all("SELECT * FROM employees WHERE doj <= ? AND (exit_date IS NULL OR exit_date >= ?) AND monthly_gross > 0 ORDER BY code", days[days.length - 1], days[0]);
     if (emps.length === 0) bad('No employees are eligible for payroll in this month.');
+    // an employee whose Full & Final settlement already pays this month's salary is left out, so the salary is never paid twice
+    const settled = new Set(recs('fnf-settlements', "AND status IN ('pending','approved','paid')").filter((f) => String(f.data.last_working_day ?? '').slice(0, 7) === month
+      && Number((f.data.earnings ?? [])[0]?.amount) > 0).map((f) => f.employee_id as string));
+    // every employee must be covered by statutory rules before anything is written: unsupported months and states stay blocked
+    const blocked: string[] = [];
+    for (const e of emps) { try { employeeRules(e, month); } catch (err) { blocked.push(`${e.code}: ${(err as Error).message}`); } }
+    if (blocked.length) throw new HttpError(422, blocked.length === 1 ? blocked[0] : `${blocked.length} employees are blocked. ${blocked[0]}`);
     const id = runRow?.id ?? uid('run');
     if (runRow) run('DELETE FROM payslips WHERE run_id = ?', id);
     else run("INSERT INTO payroll_runs (id, month, status) VALUES (?,?, 'processed')", id, month);
     flagStalePunches();   // open punches that were never closed become visible “missing punch” days before pay is calculated
-    const totals = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0, missing_punches: 0, overtime_hours: 0 };
+    const totals = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0, missing_punches: 0, overtime_hours: 0,
+      settled_via_fnf: 0, rule_ids: [] as string[], unreviewed_rules: [] as string[] };
     for (const e of emps) {
+      if (settled.has(e.id)) { totals.settled_via_fnf++; continue; }
       const p = computePayslip(e, month);
       run('INSERT INTO payslips (id, run_id, employee_id, branch_id, month, data, gross, deductions, net) VALUES (?,?,?,?,?,?,?,?,?)', uid('ps'), id, e.id, e.branch_id, month, JSON.stringify(p), p.gross_earned, p.total_deductions, p.net);
       totals.employees++; totals.gross += p.gross_earned; totals.deductions += p.total_deductions; totals.net += p.net;
       totals.employer_pf += p.employer.pf; totals.employer_esi += p.employer.esi; totals.lop_days += p.attendance.lop;
-      totals.missing_punches += p.attendance.missing_punch; totals.overtime_hours = round2(totals.overtime_hours + p.attendance.overtime_hours);
+      totals.missing_punches += p.attendance.missing_punch;
+      for (const r of p.rule_ids) if (!totals.rule_ids.includes(r)) totals.rule_ids.push(r);
+      for (const r of p.unreviewed_rules) if (!totals.unreviewed_rules.includes(r)) totals.unreviewed_rules.push(r); totals.overtime_hours = round2(totals.overtime_hours + p.attendance.overtime_hours);
     }
     run("UPDATE payroll_runs SET status = 'processed', processed_by = ?, processed_at = ?, approved_by = NULL, approved_at = NULL, remarks = NULL, totals = ? WHERE id = ?", user.id, now(), JSON.stringify(totals), id);
     audit(user, runRow ? 'PAYROLL_REPROCESSED' : 'PAYROLL_PROCESSED', 'payroll_run', id, { month, ...totals });
@@ -243,8 +249,8 @@ export function computeFnf(emp: Row, input: Row) {
   const elDays = Math.max(0, el ? el.allotted - el.used : 0);
   const encash = Math.round((s.basic / 26) * elDays);
   const serviceYears = (Date.parse(lwd) - Date.parse(emp.doj)) / (365.25 * 864e5);
-  const gratuityYears = serviceYears >= 4.8 ? Math.round(serviceYears) : 0;
-  const gratuity = Math.round((15 / 26) * s.basic * gratuityYears);
+  const G = employeeRules(emp, month).gratuity;
+  const { years: gratuityYears, amount: gratuity } = gratuityCalc(G, s.basic, serviceYears);
   const resign = recs('resignations', "AND employee_id = ? AND status IN ('accepted','completed')", emp.id)[0];
   const served = resign ? Math.max(0, Math.round((Date.parse(lwd) - Date.parse(resign.data.resignation_date)) / 864e5)) : null;
   const shortfall = Math.max(0, Math.min(365, Number(input.notice_shortfall_days ?? (served == null ? 0 : Math.max(0, (emp.notice_days ?? 30) - served)))));
@@ -258,7 +264,7 @@ export function computeFnf(emp: Row, input: Row) {
   const earnings = [
     { label: paidAlready ? `Salary for ${month} (already paid via payroll)` : `Salary for ${daysWorked} day(s) of ${month}`, amount: salaryDue },
     { label: `Leave encashment (${elDays} EL × Basic/26)`, amount: encash },
-    { label: gratuityYears ? `Gratuity (15/26 × Basic × ${gratuityYears} yrs)` : 'Gratuity (not eligible — under 5 years of service)', amount: gratuity },
+    { label: gratuityYears ? `Gratuity (${G.days_factor}/${G.month_days} × Basic × ${gratuityYears} yrs${gratuity >= G.ceiling ? ', statutory ceiling' : ''})` : 'Gratuity (not eligible — under 5 years of service)', amount: gratuity },
     { label: 'Approved unpaid expense / travel claims', amount: Math.round(claims) },
     { label: 'Bonus / other earnings', amount: bonus },
   ];

@@ -101,6 +101,9 @@ CREATE TABLE IF NOT EXISTS records (
 CREATE INDEX IF NOT EXISTS records_coll ON records(collection, employee_id);
 `;
 
+// Modules that keep reference data in the database (e.g. statutory rules) register here, so it is present after every open, migration and restore.
+const openHooks: (() => void)[] = [];
+export const afterOpen = (fn: () => void): void => { openHooks.push(fn); };
 export function openDb(): void {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   _db = new DatabaseSync(DB_FILE);
@@ -115,6 +118,7 @@ export function openDb(): void {
   for (const c of ['personal_email', 'official_phone']) if (!cols.has(c)) _db.exec(`ALTER TABLE employees ADD COLUMN ${c} TEXT`);
   if (!(_db.prepare('PRAGMA table_info(branches)').all() as Row[]).some((c) => c.name === 'company')) _db.exec('ALTER TABLE branches ADD COLUMN company TEXT');
   runMigrations();
+  for (const fn of openHooks) fn();
 }
 
 // ───────── Versioned migrations ─────────
@@ -128,6 +132,11 @@ const MIGRATIONS: { version: number; name: string; up: string }[] = [
     ALTER TABLE attendance ADD COLUMN early_leave_minutes INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX IF NOT EXISTS attendance_open ON attendance(employee_id) WHERE punch_out IS NULL;
     ALTER TABLE branches ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata';` },
+  { version: 2, name: 'effective-dated statutory payroll rules with source and review record', up: `
+    CREATE TABLE statutory_rules (id TEXT PRIMARY KEY, kind TEXT NOT NULL, jurisdiction TEXT NOT NULL, effective_from TEXT NOT NULL, effective_to TEXT,
+      params TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unreviewed', created_by TEXT, created_at TEXT NOT NULL,
+      reviewed_by TEXT, reviewed_at TEXT, review_notes TEXT);
+    CREATE INDEX statutory_rules_lookup ON statutory_rules(kind, jurisdiction, effective_from);` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 function runMigrations(): void {

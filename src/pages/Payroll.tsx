@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BadgeCheck, Banknote, Calculator, CheckCircle2, Eye, IndianRupee, Lock, RotateCcw, Undo2 } from 'lucide-react';
+import { BadgeCheck, Banknote, Calculator, CheckCircle2, Eye, IndianRupee, Lock, RotateCcw, Scale, Undo2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtDateTime, fmtMonth, inr } from '../lib/format.ts';
@@ -74,12 +74,51 @@ function MyPayslips({ onView }: { onView: (id: string) => void }) {
   );
 }
 
+
+const KIND_LABEL: Record<string, string> = { income_tax: 'Income tax (TDS)', pf: 'Provident Fund', esi: 'ESI', pt: 'Professional tax', gratuity: 'Gratuity' };
+/** Effective-dated statutory rules. Payroll cannot be approved until every rule it used is reviewed by Finance or the Super Administrator. */
+function StatutoryRules() {
+  const { user } = useAuth();
+  const { toast, fail } = useToast();
+  const rules = useApi<any[]>('/statutory-rules');
+  const [review, setReview] = useState<any>(null);
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const canReview = ['super_admin', 'finance'].includes(user!.role);
+  const save = async () => { setBusy(true); try { await api.post(`/statutory-rules/${review.id}/review`, { notes }); toast('Rule marked as reviewed.'); setReview(null); rules.reload(); } catch (e) { fail(e); } finally { setBusy(false); } };
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader icon={Scale} title="Statutory rules" subtitle="Each rule has a jurisdiction, an effective period and a source. Payroll that uses an unreviewed rule cannot be approved; months and states with no rule are blocked." />
+      {rules.error ? <ErrorBox message={rules.error} /> : !rules.data ? <Spinner /> : (
+        <Table head={['Rule', 'Jurisdiction', 'Effective', 'Values', 'Source', 'Review', '']}>
+          {rules.data.map((r) => (
+            <tr key={r.id} className="align-top">
+              <td className="td font-semibold">{KIND_LABEL[r.kind] ?? r.kind}</td>
+              <td className="td">{r.jurisdiction === 'IN' ? 'India' : r.jurisdiction}</td>
+              <td className="td whitespace-nowrap text-xs">{fmtDate(r.effective_from)} → {r.effective_to ? fmtDate(r.effective_to) : 'open'}</td>
+              <td className="td"><code className="block max-w-xs whitespace-pre-wrap break-words text-[11px]">{JSON.stringify(r.params)}</code></td>
+              <td className="td max-w-xs text-xs">{r.source}</td>
+              <td className="td text-xs">{r.status === 'reviewed' ? <><Badge status="approved" /><p className="muted mt-1">{fmtDateTime(r.reviewed_at)}</p><p className="muted">{r.review_notes}</p></> : <Badge status={r.status === 'retired' ? 'cancelled' : 'pending'} />}</td>
+              <td className="td">{canReview && r.status === 'unreviewed' && <Button size="sm" variant="soft" icon={CheckCircle2} onClick={() => { setReview(r); setNotes(''); }}>Review</Button>}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      <Modal open={!!review} onClose={() => setReview(null)} size="sm" title={`Review ${review ? KIND_LABEL[review.kind] : ''} rule`}
+        footer={<><Button variant="secondary" onClick={() => setReview(null)}>Cancel</Button><Button loading={busy} onClick={save}>Mark reviewed</Button></>}>
+        <p className="muted mb-3 text-xs">Confirm the values against the current act, notification or circular for this period. Your name and notes are kept in the audit trail.</p>
+        <Field label="What did you check this rule against?"><textarea className="input" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+      </Modal>
+    </Card>
+  );
+}
+
 export default function Payroll() {
   const { user, can } = useAuth();
   const { today } = useApp();
   const { toast, fail } = useToast();
   const wide = ['super_admin', 'finance', 'hr'].includes(user!.role);
-  const [tab, setTab] = useState<'runs' | 'mine'>(wide ? 'runs' : 'mine');
+  const [tab, setTab] = useState<'runs' | 'mine' | 'rules'>(wide ? 'runs' : 'mine');
   const [month, setMonth] = useState(() => { const d = new Date(today.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); });
   const runs = useApi<any[]>(wide ? '/payroll-runs' : null);
   const [runId, setRunId] = useState<string | null>(null);
@@ -97,12 +136,13 @@ export default function Payroll() {
   return (
     <>
       <PageHeader title={wide ? 'Payroll & Payments' : 'My Payslips'} icon={IndianRupee} subtitle="Finance processes → Super Administrator approves → Finance records manual payment (UTR / NEFT / RTGS / Cash) → employee payslip." />
-      {wide && <Tabs value={tab} onChange={setTab} tabs={[{ key: 'runs', label: 'Payroll Runs' }, { key: 'mine', label: 'My Payslips' }]} />}
+      {wide && <Tabs value={tab} onChange={setTab} tabs={[{ key: 'runs', label: 'Payroll Runs' }, { key: 'rules', label: 'Statutory rules' }, { key: 'mine', label: 'My Payslips' }]} />}
+      {tab === 'rules' && wide && <StatutoryRules />}
       {tab === 'mine' && <MyPayslips onView={setView} />}
       {tab === 'runs' && wide && (
         <div className="space-y-4">
           <Card className="overflow-hidden">
-            <CardHeader icon={Calculator} title="Monthly payroll" subtitle="Server-side Indian statutory engine: Basic, HRA, Conveyance, Medical, Special · LOP from attendance & unpaid leave · PF 12% · ESI 0.75% / 3.25% · Professional Tax · TDS"
+            <CardHeader icon={Calculator} title="Monthly payroll" subtitle="Server-side Indian statutory engine: Basic, HRA, Conveyance, Medical, Special · LOP from attendance & unpaid leave · PF, ESI, Professional Tax and TDS from reviewed, effective-dated statutory rules"
               actions={can('payroll', 'create') && user!.role !== 'hr' && <><input aria-label="Payroll month" type="month" className="input !w-auto !py-1.5 text-xs" max={today.slice(0, 7)} value={month} onChange={(e) => setMonth(e.target.value)} /><Button size="sm" icon={Calculator} loading={busy} onClick={process}>Process payroll</Button></>} />
             {runs.loading && !runs.data ? <Spinner /> : !runs.data?.length ? <Empty icon={IndianRupee} title="No payroll has been processed" hint="Finance selects a month and clicks “Process payroll”." /> : (
               <div className="flex gap-2 overflow-x-auto p-4">
