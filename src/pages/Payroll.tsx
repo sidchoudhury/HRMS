@@ -130,8 +130,9 @@ export default function Payroll() {
                     {['processed', 'rejected'].includes(run.status) && can('payroll', 'create') && user!.role !== 'hr' && <Button size="sm" variant="secondary" icon={RotateCcw} loading={busy} onClick={() => act(() => api.post('/payroll-runs', { month: run.month }), 'Payroll recomputed from current attendance and leave.')}>Reprocess</Button>}
                     {run.status === 'processed' && user!.role === 'super_admin' && can('payroll', 'approve') && <>
                       <Button size="sm" variant="softDanger" icon={Undo2} onClick={() => setReject('')}>Send back</Button>
-                      <Button size="sm" icon={CheckCircle2} loading={busy} onClick={() => act(() => api.post(`/payroll-runs/${run.id}/decision`, { action: 'approve' }), 'Payroll approved. Finance can now record salary payments.')}>Approve payroll</Button></>}
+                      <Button size="sm" icon={CheckCircle2} loading={busy} onClick={() => { const mp = Number(run.totals?.missing_punches) || 0; if (mp && !window.confirm(`${mp} attendance day(s) have a missing punch-out and are paid as loss of pay. Approve anyway?`)) return; act(() => api.post(`/payroll-runs/${run.id}/decision`, { action: 'approve', acknowledge_missing_punches: mp > 0 }), 'Payroll approved. Finance can now record salary payments.'); }}>Approve payroll</Button></>}
                     {['approved', 'paid'].includes(run.status) && <span className="muted flex items-center gap-1 text-xs"><Lock className="size-3.5" />Locked</span>}
+                    {Number(run.totals?.missing_punches) > 0 && <Badge status="missing_punch" label={`${run.totals.missing_punches} missing punch-out(s)`} />}
                   </>} />
                 {run.status === 'processed' && user!.role !== 'super_admin' && <p className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs font-semibold text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">Awaiting approval by the Super Administrator. The user who processed payroll cannot approve it.</p>}
                 {reg.loading && !reg.data ? <Spinner /> : (

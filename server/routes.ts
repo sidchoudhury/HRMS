@@ -12,7 +12,8 @@ import type { Req, Handler, SessionUser } from './util.ts';
 import { hashPassword, tempPassword, sendMail } from './auth.ts';
 import { ROLES, MODULES, COLLECTION_MAP } from '../shared/collections.ts';
 import type { Role } from '../shared/collections.ts';
-import { punchIn, punchOut, balances, ensureBalances, getRules, DEFAULT_RULES, shiftFor, holidaySet, processPayroll, validatePayment, computeFnf, recs } from './domain.ts';
+import { balances, ensureBalances, getRules, DEFAULT_RULES, shiftFor, holidaySet, processPayroll, validatePayment, computeFnf, recs } from './domain.ts';
+import { punchIn, punchOut, currentAttendance, shiftWindow } from './attendance.ts';
 import { pendingApprovals, insertRecord } from './engine.ts';
 import { purgeDemoData } from './purge.ts';
 
@@ -610,9 +611,11 @@ api.post('/lifecycle/:id/probation', h((req, res) => {
 // ───────── Attendance ─────────
 const selfEmp = (u: SessionUser): Row => { const e = empRow(u.employee_id); if (!e) bad('Your login is not linked to an employee record.'); return e!; };
 function todayState(e: Row) {
-  const { date } = ist();
-  const shift = shiftFor(e);
-  return { date, attendance: get('SELECT * FROM attendance WHERE employee_id = ? AND date = ?', e.id, date) ?? null, shift, rules: getRules(), holiday: holidaySet(e.branch_id).get(date) ?? null,
+  // “today” is the current shift: after midnight a night-shift worker still sees (and closes) the shift that began yesterday
+  const { shift_date: date, attendance } = currentAttendance(e);
+  const shift = shiftFor(e), w = shiftWindow(e, date);
+  return { date, shift_date: date, calendar_date: ist().date, attendance, shift, shift_window: { start: w.start.toISOString(), end: w.end.toISOString(), overnight: w.overnight, timezone: w.tz },
+    rules: getRules(), holiday: holidaySet(e.branch_id).get(date) ?? null,
     leave: recs('leave-requests', "AND employee_id = ? AND status = 'approved'", e.id).find((l) => l.data.from_date <= date && l.data.to_date >= date)?.data ?? null };
 }
 api.get('/attendance/today', h((req, res) => { need(req.user, 'attendance', 'view'); res.json(todayState(selfEmp(req.user))); }));
@@ -648,7 +651,7 @@ api.get('/attendance/board', h((req, res) => {
   const sc = empScopeSql(req.user, 'e', req.query.branch);
   const onLeave = new Set(recs('leave-requests', "AND status = 'approved'").filter((l) => l.data.from_date <= date && l.data.to_date >= date).map((l) => l.employee_id));
   res.json(all(`SELECT e.id, e.code, e.name, e.designation, b.name AS branch_name, a.punch_in, a.punch_out, a.status, a.late_minutes, a.work_minutes, a.source
-    FROM employees e JOIN branches b ON b.id = e.branch_id LEFT JOIN attendance a ON a.employee_id = e.id AND a.date = ? WHERE ${sc.sql} AND e.status != 'exited' ORDER BY e.name`, date, ...sc.params)
+    FROM employees e JOIN branches b ON b.id = e.branch_id LEFT JOIN attendance a ON a.id = COALESCE((SELECT o.id FROM attendance o WHERE o.employee_id = e.id AND o.punch_out IS NULL AND o.status != 'missing_punch' AND o.date >= ? ORDER BY o.punch_in DESC LIMIT 1), (SELECT t.id FROM attendance t WHERE t.employee_id = e.id AND t.date = ?)) WHERE ${sc.sql} AND e.status != 'exited' ORDER BY e.name`, addDays(date, -1), date, ...sc.params)
     .map((r) => ({ ...r, state: r.punch_in ? r.status : onLeave.has(r.id) ? 'on_leave' : 'not_in' })));
 }));
 function kioskEmployee(u: SessionUser, code: unknown): Row {
@@ -683,7 +686,12 @@ api.get('/settings/attendance-rules', h((_req, res) => res.json(getRules())));
 api.put('/settings/attendance-rules', h((req, res) => {
   need(req.user, 'rules', 'edit');
   const b = req.body ?? {};
-  const r = { grace_minutes: Math.round(Number(b.grace_minutes)), half_day_cutoff: str(b.half_day_cutoff), min_hours_full_day: Number(b.min_hours_full_day), allow_remote_punch: b.allow_remote_punch !== false };
+  const cur = getRules();
+  const r = { grace_minutes: Math.round(Number(b.grace_minutes)), half_day_cutoff: str(b.half_day_cutoff), min_hours_full_day: Number(b.min_hours_full_day), allow_remote_punch: b.allow_remote_punch !== false,
+    overtime_min_minutes: b.overtime_min_minutes == null ? cur.overtime_min_minutes : Math.round(Number(b.overtime_min_minutes)),
+    overtime_pay_multiplier: b.overtime_pay_multiplier == null ? cur.overtime_pay_multiplier : Number(b.overtime_pay_multiplier) };
+  if (!(r.overtime_min_minutes >= 0 && r.overtime_min_minutes <= 240)) bad('Minimum overtime must be 0–240 minutes.');
+  if (!(r.overtime_pay_multiplier >= 0 && r.overtime_pay_multiplier <= 3)) bad('Overtime pay multiplier must be between 0 (unpaid) and 3.');
   if (!(r.grace_minutes >= 0 && r.grace_minutes <= 120)) bad('Grace period must be 0–120 minutes.');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(r.half_day_cutoff)) bad('Half-day cut-off must be a valid time.');
   if (!(r.min_hours_full_day >= 1 && r.min_hours_full_day <= 12)) bad('Minimum hours for a full day must be between 1 and 12.');
@@ -810,6 +818,9 @@ api.post('/payroll-runs/:id/decision', h((req, res) => {
   if (r!.status !== 'processed') throw new HttpError(409, `Payroll is “${r!.status}” and cannot be actioned.`);
   if (r!.processed_by === u.id) { audit(u, 'SELF_APPROVAL_BLOCKED', 'payroll_run', r!.id, { month: r!.month }); forbid(SELF_APPROVAL); }
   const approve = req.body?.action === 'approve';
+  const pendingMissing = Number(JSON.parse(r!.totals ?? '{}').missing_punches) || 0;
+  if (approve && pendingMissing > 0 && req.body?.acknowledge_missing_punches !== true)
+    throw new HttpError(409, `${pendingMissing} attendance day(s) in this payroll have a missing punch-out and are paid as loss of pay. Correct them and reprocess, or confirm you have reviewed them.`);
   const remarks = str(req.body?.remarks, 400);
   if (!approve && !remarks) bad('Give a reason for sending payroll back.');
   run('UPDATE payroll_runs SET status = ?, approved_by = ?, approved_at = ?, remarks = ? WHERE id = ?', approve ? 'approved' : 'rejected', u.id, now(), remarks || null, r!.id);

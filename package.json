@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "build:vercel": "node scripts/build-vercel.mjs",
-    "test": "npm run build && node --test --test-concurrency=4 tests/"
+    "test": "npm run build && node --test --test-concurrency=4 tests/*.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",

@@ -1,0 +1,60 @@
+// Upgrade of a database created by the previous version: automatic VACUUM INTO backup, versioned migration,
+// row counts and money totals preserved, and a restore drill of the pre-migration backup on a disposable copy.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { startServer, makeEmployee } from './helpers.mjs';
+
+const counts = (db) => Object.fromEntries(['employees', 'attendance', 'payroll_runs', 'payslips', 'audit_logs', 'records', 'users']
+  .map((t) => [t, db.prepare(`SELECT count(*) c FROM ${t}`).get().c]));
+const money = (db) => db.prepare('SELECT COALESCE(SUM(gross),0) g, COALESCE(SUM(net),0) n, COALESCE(SUM(deductions),0) d FROM payslips').get();
+
+test('previous-version database upgrades with a backup, keeps every row and total, and the backup restores', async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.clean());
+  await srv.at('2026-02-10T10:00');
+  const hr = await srv.login('hr'), fin = await srv.login('finance');
+  for (let i = 0; i < 5; i++) await makeEmployee(hr, { monthly_gross: 20000 + i * 1000 });
+  assert.equal((await fin.post('/payroll-runs', { month: '2026-01' })).status, 201);
+  await srv.stop();
+
+  // turn the database back into the previous version's shape (no migration table, no new columns)
+  const file = path.join(srv.dir, 'zkc_hrms.sqlite');
+  let db = new DatabaseSync(file);
+  db.exec(`DROP TABLE schema_migrations; DROP INDEX IF EXISTS attendance_open;
+    ALTER TABLE attendance DROP COLUMN shift_start; ALTER TABLE attendance DROP COLUMN shift_end;
+    ALTER TABLE attendance DROP COLUMN overtime_minutes; ALTER TABLE attendance DROP COLUMN early_leave_minutes; ALTER TABLE branches DROP COLUMN timezone;`);
+  const before = counts(db), totals = money(db);
+  db.close();
+
+  await srv.restart();
+  db = new DatabaseSync(file, { readOnly: true });
+  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1]);
+  assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('attendance') WHERE name = 'shift_start'").get());
+  assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('branches') WHERE name = 'timezone'").get());
+  const after = counts(db);
+  for (const k of Object.keys(before)) if (k !== 'audit_logs') assert.equal(after[k], before[k], `${k} rows preserved`);
+  assert.deepEqual(money(db), totals, 'payslip gross / net / deductions totals unchanged');
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  db.close();
+  const backups = fs.readdirSync(path.join(srv.dir, 'backups')).filter((f) => f.includes('premigrate1'));
+  assert.equal(backups.length, 1, 'one pre-migration backup');
+
+  // restore drill on a disposable copy of the whole data folder
+  const copy = fs.mkdtempSync(srv.dir + '-restore-');
+  fs.cpSync(srv.dir, copy, { recursive: true });
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  const drill = await startServer({ HRMS_DATA_DIR: copy });
+  t.after(() => drill.stop());
+  const admin = await drill.login('admin');
+  const r = await admin.post(`/backups/${backups[0]}/restore`, { confirm: 'RESTORE' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const restored = new DatabaseSync(path.join(copy, 'zkc_hrms.sqlite'), { readOnly: true });
+  assert.deepEqual(money(restored), totals, 'restored totals match');
+  assert.equal(restored.prepare('SELECT count(*) c FROM employees').get().c, before.employees);
+  // the restored (old-shape) database is migrated again by the running server, so the app keeps working
+  assert.equal((await admin.get('/employees')).status, 200);
+  restored.close();
+});

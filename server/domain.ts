@@ -1,16 +1,18 @@
 // Core HR domain logic: shifts & attendance rules, leave balances, statutory payroll, F&F.
 import { all, get, run, now, uid, tx, getSetting } from './db.ts';
 import type { Row } from './db.ts';
-import { bad, ist, istToIso, isDate, isMonth, addDays, dow, DOW, daysBetween, monthDays, toMin, round2, rupeesInWords, audit, HttpError } from './util.ts';
+import { bad, ist, isDate, isMonth, addDays, dow, DOW, daysBetween, monthDays, toMin, round2, rupeesInWords, audit, HttpError } from './util.ts';
 import type { SessionUser } from './util.ts';
 import { LEAVE_TYPES } from '../shared/collections.ts';
+import { flagStalePunches } from './attendance.ts';
 
 export const recs = (collection: string, where = '', ...p: (string | number | null)[]): Row[] =>
   all(`SELECT * FROM records WHERE collection = ? ${where}`, collection, ...p).map((r) => ({ ...r, data: JSON.parse(r.data) }));
 
 // ───────── Attendance rules ─────────
-export interface AttendanceRules { grace_minutes: number; half_day_cutoff: string; min_hours_full_day: number; allow_remote_punch: boolean }
-export const DEFAULT_RULES: AttendanceRules = { grace_minutes: 15, half_day_cutoff: '13:30', min_hours_full_day: 6, allow_remote_punch: true };
+export interface AttendanceRules { grace_minutes: number; half_day_cutoff: string; min_hours_full_day: number; allow_remote_punch: boolean; overtime_min_minutes: number; overtime_pay_multiplier: number }
+/** overtime_pay_multiplier 0 = overtime is recorded but not paid (set a policy rate, e.g. 2 under the Factories Act, before enabling) */
+export const DEFAULT_RULES: AttendanceRules = { grace_minutes: 15, half_day_cutoff: '13:30', min_hours_full_day: 6, allow_remote_punch: true, overtime_min_minutes: 30, overtime_pay_multiplier: 0 };
 export const getRules = (): AttendanceRules => ({ ...DEFAULT_RULES, ...getSetting<Partial<AttendanceRules>>('attendance_rules', {}) });
 
 export function shiftFor(emp: Row): { name: string; start_time: string; end_time: string; grace_minutes: number | null; weekly_off: string } {
@@ -19,51 +21,7 @@ export function shiftFor(emp: Row): { name: string; start_time: string; end_time
   return s ? { weekly_off: 'Sunday', ...s.data } : { name: 'General Day Shift', start_time: '09:30', end_time: '18:30', grace_minutes: null, weekly_off: 'Sunday' };
 }
 
-export function evaluateAttendance(emp: Row, date: string, inIso: string, outIso: string | null) {
-  const rules = getRules();
-  const shift = shiftFor(emp);
-  const inMin = toMin(ist(new Date(inIso)).time);
-  const grace = shift.grace_minutes ?? rules.grace_minutes;
-  const late = Math.max(0, inMin - (toMin(shift.start_time) + grace));
-  const work = outIso ? Math.max(0, Math.round((Date.parse(outIso) - Date.parse(inIso)) / 60000)) : 0;
-  let status = late > 0 ? 'late' : 'present';
-  if (inMin > toMin(rules.half_day_cutoff)) status = 'half_day';
-  if (outIso && work < rules.min_hours_full_day * 60) status = 'half_day';
-  return { status, late_minutes: late, work_minutes: work };
-}
-
-export function punchIn(emp: Row, opts: { lat?: unknown; lng?: unknown; source: string }): Row {
-  if (emp.status === 'exited') bad('Exited employees cannot punch attendance.');
-  const { date } = ist();
-  if (get('SELECT id FROM attendance WHERE employee_id = ? AND date = ?', emp.id, date)) bad('Punch-in is already recorded for today.');
-  const at = now();
-  const ev = evaluateAttendance(emp, date, at, null);
-  const id = uid('att');
-  const lat = typeof opts.lat === 'number' ? opts.lat : null;
-  const lng = typeof opts.lng === 'number' ? opts.lng : null;
-  run('INSERT INTO attendance (id, employee_id, date, punch_in, status, late_minutes, source, in_lat, in_lng) VALUES (?,?,?,?,?,?,?,?,?)', id, emp.id, date, at, ev.status, ev.late_minutes, opts.source, lat, lng);
-  return get('SELECT * FROM attendance WHERE id = ?', id)!;
-}
-export function punchOut(emp: Row, opts: { lat?: unknown; lng?: unknown }): Row {
-  const { date } = ist();
-  const row = get('SELECT * FROM attendance WHERE employee_id = ? AND date = ?', emp.id, date);
-  if (!row) bad('No punch-in found for today. Punch in first.');
-  if (row!.punch_out) bad('Punch-out is already recorded for today.');
-  const at = now();
-  const ev = evaluateAttendance(emp, date, row!.punch_in, at);
-  run('UPDATE attendance SET punch_out = ?, status = ?, work_minutes = ?, out_lat = ?, out_lng = ? WHERE id = ?', at, ev.status, ev.work_minutes,
-    typeof opts.lat === 'number' ? opts.lat : null, typeof opts.lng === 'number' ? opts.lng : null, row!.id);
-  return get('SELECT * FROM attendance WHERE id = ?', row!.id)!;
-}
-export function applyCorrection(emp: Row, date: string, inTime: string, outTime: string | null, note: string): void {
-  const inIso = istToIso(date, inTime);
-  const outIso = outTime ? istToIso(date, outTime) : null;
-  const ev = evaluateAttendance(emp, date, inIso, outIso);
-  run(`INSERT INTO attendance (id, employee_id, date, punch_in, punch_out, status, work_minutes, late_minutes, source, note) VALUES (?,?,?,?,?,?,?,?,'correction',?)
-    ON CONFLICT(employee_id, date) DO UPDATE SET punch_in = excluded.punch_in, punch_out = excluded.punch_out, status = excluded.status,
-    work_minutes = excluded.work_minutes, late_minutes = excluded.late_minutes, source = 'correction', note = excluded.note`,
-    uid('att'), emp.id, date, inIso, outIso, ev.status, ev.work_minutes, ev.late_minutes, note);
-}
+// Punching, evaluation and corrections live in attendance.ts (scheduled shift windows, overnight shifts).
 
 // ───────── Holidays / working days ─────────
 export function holidaySet(branchId: string | null): Map<string, string> {
@@ -167,10 +125,15 @@ export function computePayslip(emp: Row, month: string) {
   const shift = shiftFor(emp);
   const off = DOW.indexOf(shift.weekly_off);
   const hol = holidaySet(emp.branch_id);
-  const att = new Map(all('SELECT date, status FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ?', emp.id, days[0], days[days.length - 1]).map((a) => [a.date as string, a.status as string]));
+  // attendance belongs to its shift date, so a 31 Jan 22:00–06:00 night shift is January's even though it ends on 1 Feb
+  const attRows = all('SELECT date, status, overtime_minutes, shift_start, shift_end FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ?', emp.id, days[0], days[days.length - 1]);
+  const att = new Map(attRows.map((a) => [a.date as string, a.status as string]));
+  const otMinutes = attRows.reduce((t, a) => t + (a.status === 'missing_punch' ? 0 : Number(a.overtime_minutes) || 0), 0);
+  const missingPunch = attRows.filter((a) => a.status === 'missing_punch').length;
   const leaves = recs('leave-requests', "AND employee_id = ? AND status = 'approved'", emp.id);
   const leaveOn = (d: string) => leaves.find((l) => l.data.from_date <= d && l.data.to_date >= d);
-  const st = { month_days: days.length, present: 0, half_days: 0, paid_leave: 0, unpaid_leave: 0, holidays: 0, weekly_offs: 0, absent: 0, not_employed: 0, lop: 0, payable: 0 };
+  const st = { month_days: days.length, present: 0, half_days: 0, paid_leave: 0, unpaid_leave: 0, holidays: 0, weekly_offs: 0, absent: 0, not_employed: 0, lop: 0, payable: 0,
+    missing_punch: missingPunch, overtime_minutes: otMinutes, overtime_hours: round2(otMinutes / 60) };
   for (const d of days) {
     if (d < emp.doj || (emp.exit_date && d > emp.exit_date)) { st.not_employed++; st.lop++; continue; }
     const a = att.get(d);
@@ -199,6 +162,14 @@ export function computePayslip(emp: Row, month: string) {
   const earnings = [line('Basic', s.basic), line('House Rent Allowance (HRA)', s.hra), line('Conveyance Allowance', s.conveyance), line('Medical Allowance', s.medical), line('Special Allowance', s.special)];
   const allowances = recs('allowances', "AND employee_id = ? AND status = 'approved'", emp.id).filter((a) => a.data.month === month);
   for (const a of allowances) earnings.push({ label: a.data.allowance_type, full: Number(a.data.amount), earned: Math.round(Number(a.data.amount)) });
+  // overtime is paid only when a policy multiplier is configured (0 = recorded, not paid); rate = gross ÷ month days ÷ scheduled shift hours
+  const otMult = getRules().overtime_pay_multiplier;
+  if (otMult > 0 && otMinutes > 0) {
+    const sh = attRows.find((a) => a.shift_start && a.shift_end);
+    const shiftHours = sh ? (Date.parse(sh.shift_end) - Date.parse(sh.shift_start)) / 3600e3 : 8;
+    const amt = Math.round((gross / days.length / shiftHours) * otMult * (otMinutes / 60));
+    earnings.push({ label: `Overtime (${round2(otMinutes / 60)} h × ${otMult})`, full: amt, earned: amt });
+  }
   const earnedStd = earnings.slice(0, 5).reduce((t, e) => t + e.earned, 0);
   const grossEarned = earnings.reduce((t, e) => t + e.earned, 0);
   const earnedBasic = earnings[0].earned;
@@ -239,12 +210,14 @@ export function processPayroll(month: string, user: SessionUser): Row {
     const id = runRow?.id ?? uid('run');
     if (runRow) run('DELETE FROM payslips WHERE run_id = ?', id);
     else run("INSERT INTO payroll_runs (id, month, status) VALUES (?,?, 'processed')", id, month);
-    const totals = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0 };
+    flagStalePunches();   // open punches that were never closed become visible “missing punch” days before pay is calculated
+    const totals = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0, missing_punches: 0, overtime_hours: 0 };
     for (const e of emps) {
       const p = computePayslip(e, month);
       run('INSERT INTO payslips (id, run_id, employee_id, branch_id, month, data, gross, deductions, net) VALUES (?,?,?,?,?,?,?,?,?)', uid('ps'), id, e.id, e.branch_id, month, JSON.stringify(p), p.gross_earned, p.total_deductions, p.net);
       totals.employees++; totals.gross += p.gross_earned; totals.deductions += p.total_deductions; totals.net += p.net;
       totals.employer_pf += p.employer.pf; totals.employer_esi += p.employer.esi; totals.lop_days += p.attendance.lop;
+      totals.missing_punches += p.attendance.missing_punch; totals.overtime_hours = round2(totals.overtime_hours + p.attendance.overtime_hours);
     }
     run("UPDATE payroll_runs SET status = 'processed', processed_by = ?, processed_at = ?, approved_by = NULL, approved_at = NULL, remarks = NULL, totals = ? WHERE id = ?", user.id, now(), JSON.stringify(totals), id);
     audit(user, runRow ? 'PAYROLL_REPROCESSED' : 'PAYROLL_PROCESSED', 'payroll_run', id, { month, ...totals });

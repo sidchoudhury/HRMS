@@ -114,6 +114,41 @@ export function openDb(): void {
   if (!(_db.prepare('PRAGMA table_info(lifecycle)').all() as Row[]).some((c) => c.name === 'extras')) _db.exec('ALTER TABLE lifecycle ADD COLUMN extras TEXT');
   for (const c of ['personal_email', 'official_phone']) if (!cols.has(c)) _db.exec(`ALTER TABLE employees ADD COLUMN ${c} TEXT`);
   if (!(_db.prepare('PRAGMA table_info(branches)').all() as Row[]).some((c) => c.name === 'company')) _db.exec('ALTER TABLE branches ADD COLUMN company TEXT');
+  runMigrations();
+}
+
+// ───────── Versioned migrations ─────────
+// Each migration runs once, in order, inside a transaction, and is recorded in schema_migrations.
+// A database that already holds employees is copied with VACUUM INTO before the first pending migration runs.
+const MIGRATIONS: { version: number; name: string; up: string }[] = [
+  { version: 1, name: 'overnight shifts: scheduled shift window, overtime, early leave; branch time zone', up: `
+    ALTER TABLE attendance ADD COLUMN shift_start TEXT;
+    ALTER TABLE attendance ADD COLUMN shift_end TEXT;
+    ALTER TABLE attendance ADD COLUMN overtime_minutes INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE attendance ADD COLUMN early_leave_minutes INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX IF NOT EXISTS attendance_open ON attendance(employee_id) WHERE punch_out IS NULL;
+    ALTER TABLE branches ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata';` },
+];
+export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+function runMigrations(): void {
+  _db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+  const done = new Set((_db.prepare('SELECT version FROM schema_migrations').all() as Row[]).map((r) => Number(r.version)));
+  const pending = MIGRATIONS.filter((m) => !done.has(m.version));
+  if (!pending.length) return;
+  const hasData = Number((_db.prepare('SELECT count(*) c FROM employees').get() as Row).c) > 0;
+  if (hasData) {
+    const b = createBackup(`premigrate${pending[0].version}`);
+    console.log(`[migrate] Backup before schema migration: ${b.name}`);
+  }
+  for (const m of pending) {
+    _db.exec('BEGIN');
+    try {
+      _db.exec(m.up);
+      _db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)').run(m.version, m.name, now());
+      _db.exec('COMMIT');
+      console.log(`[migrate] Applied ${m.version}: ${m.name}`);
+    } catch (e) { _db.exec('ROLLBACK'); throw e; }
+  }
 }
 /** number of rows changed on this connection so far */
 export const totalChanges = (): number => Number((_db.prepare('SELECT total_changes() c').get() as Row).c);

@@ -7,7 +7,8 @@ import { all, get, run, now, uid, tx } from './db.ts';
 import type { Row } from './db.ts';
 import { HttpError, bad, forbid, notFound, can, need, isGlobal, empRow, audit, ist, isDate, isMonth, isTime, addDays, notifyApprovers, notifyEmployee, SELF_APPROVAL, str } from './util.ts';
 import type { SessionUser, Req, Handler } from './util.ts';
-import { prepareLeave, deductLeave, restoreLeave, applyCorrection, validatePayment, recs } from './domain.ts';
+import { prepareLeave, deductLeave, restoreLeave, validatePayment, recs } from './domain.ts';
+import { applyCorrection, correctionInstants } from './attendance.ts';
 
 type Rec = Row & { data: Row };
 const parse = (r: Row | undefined): Rec | undefined => (r ? ({ ...r, data: JSON.parse(r.data) } as Rec) : undefined);
@@ -175,7 +176,7 @@ const HOOKS: Record<string, Hooks> = {
       const d = c.rec.data;
       if (d.date > ist().date) bad('Corrections can only be requested for today or past dates.');
       if (d.date < c.emp!.doj) bad('Date is before the date of joining.');
-      if (d.punch_out && d.punch_out <= d.punch_in) bad('Punch-out must be after punch-in.');
+      correctionInstants(c.emp!, d.date, d.punch_in, d.punch_out || null);   // overnight aware: 22:00 → 06:00 is next morning; rejects sessions over 20 h
       const lock = get("SELECT status FROM payroll_runs WHERE month = ? AND status IN ('approved','paid')", d.date.slice(0, 7));
       if (lock) bad('Payroll for this month is already approved; attendance is locked.');
     },

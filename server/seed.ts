@@ -5,6 +5,7 @@ import { ist, audit } from './util.ts';
 import { recs } from './domain.ts';
 import { hashPassword, verifyPassword, DEMO_ACCOUNTS, DEMO_DISABLED, PREVIEW_ADMIN, tempPassword } from './auth.ts';
 import { ensureBalances } from './domain.ts';
+import { flagStalePunches } from './attendance.ts';
 import { createLifecycle } from './routes.ts';
 import { insertRecord } from './engine.ts';
 import { COLLECTION_MAP } from '../shared/collections.ts';
@@ -152,6 +153,7 @@ export function bootstrap(): void {
   }
   ownerHandover();
   // housekeeping
+  flagStalePunches();
   run('DELETE FROM refresh_tokens WHERE expires_at < ?', new Date(Date.now() - 7 * 864e5).toISOString());
   for (const e of all("SELECT id FROM employees WHERE status != 'exited'")) ensureBalances(e.id, ist().year);
 }

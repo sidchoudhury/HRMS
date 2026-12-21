@@ -29,9 +29,9 @@ export async function startServer(extraEnv = {}) {
   }
   const srv = {
     base, dir, proc, log: () => log,
-    async stop() { proc.kill(); await new Promise((r) => proc.once('exit', r)); },
+    async stop() { const p = srv.proc; if (p.exitCode !== null || p.signalCode !== null) return; const done = new Promise((r) => p.once('exit', r)); p.kill(); await done; },
     async clean() { await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); },
-    async restart() { await srv.stop(); const again = await startServer({ ...extraEnv, HRMS_DATA_DIR: dir }); Object.assign(srv, { proc: again.proc, base: again.base, log: again.log, stop: again.stop }); return srv; },
+    async restart() { await srv.stop(); const again = await startServer({ ...extraEnv, HRMS_DATA_DIR: dir }); Object.assign(srv, { proc: again.proc, base: again.base, log: again.log, at: again.at, login: again.login }); return srv; },
     /** move the server clock (IST wall time "2026-01-31T22:05" or a full ISO instant) */
     async at(t) {
       const iso = /Z|[+-]\d\d:\d\d$/.test(t) ? t : new Date(Date.parse(t + ':00.000Z') - 5.5 * 3600e3).toISOString();
@@ -66,4 +66,19 @@ export async function makeEmployee(hr, over = {}) {
   const r = await hr.post('/employees', body);
   if (r.status !== 201) throw new Error('makeEmployee: ' + r.status + ' ' + JSON.stringify(r.data));
   return r.data;
+}
+
+/** sign in a newly created employee with the temporary password, set a permanent one, and return a client */
+export async function loginNew(srv, emp, password = 'Synthetic1234') {
+  const first = await srv.login(emp.email, emp.temp_password);
+  const r = await first.post('/auth/change-password', { current: emp.temp_password, password });
+  if (r.status !== 200) throw new Error('change-password: ' + JSON.stringify(r.data));
+  return srv.login(emp.email, password);
+}
+
+/** create a shift through the Shift Master and return its id */
+export async function makeShift(hr, data) {
+  const r = await hr.post('/shifts', { data: { weekly_off: 'Sunday', grace_minutes: 15, ...data } });
+  if (r.status !== 201) throw new Error('makeShift: ' + JSON.stringify(r.data));
+  return r.data.id;
 }
