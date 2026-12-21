@@ -1,3 +1,4 @@
+import { clockNow } from './clock.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,9 +12,18 @@ import type { Role } from '../shared/collections.ts';
 import { ROLE_HOME } from '../shared/collections.ts';
 
 // Demo logins (and their demo employee profiles) are off by default. ENABLE_DEMO_ACCOUNTS=true turns them on; DISABLE_DEMO_ACCOUNTS=true always wins.
-export const DEMO_DISABLED = String(process.env.DISABLE_DEMO_ACCOUNTS).toLowerCase() === 'true' || String(process.env.ENABLE_DEMO_ACCOUNTS).toLowerCase() !== 'true';
+// A production server (NODE_ENV=production) or the cloud runtime additionally needs HRMS_ISOLATED_DEMO=true, stating that this
+// installation is a throw-away demo with no real data: fixed, published demo passwords must never reach a real installation.
+const flag = (k: string) => String(process.env[k]).toLowerCase() === 'true';
+const DEMO_ISOLATION_OK = !(process.env.NODE_ENV === 'production' || process.env.VERCEL || process.env.DATABASE_URL || process.env.POSTGRES_URL) || flag('HRMS_ISOLATED_DEMO');
+export const DEMO_REQUESTED = flag('ENABLE_DEMO_ACCOUNTS') && !flag('DISABLE_DEMO_ACCOUNTS');
+export const DEMO_DISABLED = !DEMO_REQUESTED || !DEMO_ISOLATION_OK;
+if (DEMO_REQUESTED && !DEMO_ISOLATION_OK) console.warn('[security] ENABLE_DEMO_ACCOUNTS=true ignored: this is a production server. Set HRMS_ISOLATED_DEMO=true only on a throw-away demo installation.');
 /** Browser preview only: the administrator login is fixed and shown on the sign-in page. */
-export const PREVIEW_ADMIN = String(process.env.PREVIEW_ADMIN_LOGIN).toLowerCase() === 'true';
+// Only the in-browser artifact build defines __HRMS_BROWSER_PREVIEW__ (each visitor gets a private database in their own browser).
+// It is a compile-time constant: no environment variable can switch the published administrator autofill on for a real server.
+declare const __HRMS_BROWSER_PREVIEW__: boolean | undefined;
+export const PREVIEW_ADMIN = typeof __HRMS_BROWSER_PREVIEW__ !== 'undefined' && __HRMS_BROWSER_PREVIEW__ === true && String(process.env.PREVIEW_ADMIN_LOGIN).toLowerCase() === 'true';
 export const DEMO_ACCOUNTS: { role: Role; label: string; email: string; password: string }[] = [
   { role: 'super_admin', label: 'Super Administrator', email: 'admin@zkcindia.com', password: 'Admin@123' },
   { role: 'hr', label: 'HR Manager', email: 'hr@zkcindia.com', password: 'HR@123' },
@@ -117,7 +127,7 @@ function issueSession(req: Request, res: Response, userId: string, remember: boo
   const tok = crypto.randomBytes(32).toString('base64url');
   const ttl = remember ? 30 * 86400e3 : 12 * 3600e3;
   run('INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, remember, user_agent, created_at) VALUES (?,?,?,?,?,?,?)',
-    id, userId, sha(tok), new Date(Date.now() + ttl).toISOString(), remember ? 1 : 0, str(req.headers['user-agent'], 200), now());
+    id, userId, sha(tok), new Date(clockNow().getTime() + ttl).toISOString(), remember ? 1 : 0, str(req.headers['user-agent'], 200), now());
   setRefreshCookie(req, res, `${id}.${tok}`, remember);
   const u = sessionUser(userId)!;
   const { status: _s, token_version: tv, ...user } = u;
@@ -189,7 +199,7 @@ authRouter.post('/refresh', (req, res) => {
   const valid = row && !row.revoked_at && row.expires_at > now() && crypto.timingSafeEqual(Buffer.from(row.token_hash), Buffer.from(sha(tok)));
   if (!valid) {
     // presenting a revoked (already rotated) token signals theft → revoke the whole family
-    if (row?.revoked_at && Date.now() - Date.parse(row.revoked_at) > 30e3) run('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', now(), row.user_id);
+    if (row?.revoked_at && clockNow().getTime() - Date.parse(row.revoked_at) > 30e3) run('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', now(), row.user_id);
     setRefreshCookie(req, res, '', false);
     throw new HttpError(401, 'Not signed in');
   }
@@ -231,7 +241,7 @@ authRouter.post('/forgot', async (req, res) => {
   if (row) {
     const tok = crypto.randomBytes(32).toString('base64url');
     const id = uid('pr');
-    run('INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES (?,?,?,?)', id, row.id, sha(tok), new Date(Date.now() + 3600e3).toISOString());
+    run('INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES (?,?,?,?)', id, row.id, sha(tok), new Date(clockNow().getTime() + 3600e3).toISOString());
     const link = `${req.protocol}://${req.headers.host}/login?reset=${id}.${tok}`;
     try {
       emailed = await sendMail(row.email, 'INDO HRMS — password reset', `Hello ${row.name ?? ''},\n\nUse this link within 60 minutes to reset your password:\n${link}\n\nIf you did not request this, ignore this email.`);

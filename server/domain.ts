@@ -1,16 +1,19 @@
 // Core HR domain logic: shifts & attendance rules, leave balances, statutory payroll, F&F.
 import { all, get, run, now, uid, tx, getSetting } from './db.ts';
 import type { Row } from './db.ts';
-import { bad, ist, istToIso, isDate, isMonth, addDays, dow, DOW, daysBetween, monthDays, toMin, round2, rupeesInWords, audit, HttpError } from './util.ts';
+import { bad, ist, isDate, isMonth, addDays, dow, DOW, daysBetween, monthDays, toMin, round2, rupeesInWords, audit, HttpError } from './util.ts';
 import type { SessionUser } from './util.ts';
 import { LEAVE_TYPES } from '../shared/collections.ts';
+import { flagStalePunches } from './attendance.ts';
+import { rulesFor, professionalTax, monthlyTds, gratuity as gratuityCalc, type RuleSet } from './statutory.ts';
 
 export const recs = (collection: string, where = '', ...p: (string | number | null)[]): Row[] =>
   all(`SELECT * FROM records WHERE collection = ? ${where}`, collection, ...p).map((r) => ({ ...r, data: JSON.parse(r.data) }));
 
 // ───────── Attendance rules ─────────
-export interface AttendanceRules { grace_minutes: number; half_day_cutoff: string; min_hours_full_day: number; allow_remote_punch: boolean }
-export const DEFAULT_RULES: AttendanceRules = { grace_minutes: 15, half_day_cutoff: '13:30', min_hours_full_day: 6, allow_remote_punch: true };
+export interface AttendanceRules { grace_minutes: number; half_day_cutoff: string; min_hours_full_day: number; allow_remote_punch: boolean; overtime_min_minutes: number; overtime_pay_multiplier: number }
+/** overtime_pay_multiplier 0 = overtime is recorded but not paid (set a policy rate, e.g. 2 under the Factories Act, before enabling) */
+export const DEFAULT_RULES: AttendanceRules = { grace_minutes: 15, half_day_cutoff: '13:30', min_hours_full_day: 6, allow_remote_punch: true, overtime_min_minutes: 30, overtime_pay_multiplier: 0 };
 export const getRules = (): AttendanceRules => ({ ...DEFAULT_RULES, ...getSetting<Partial<AttendanceRules>>('attendance_rules', {}) });
 
 export function shiftFor(emp: Row): { name: string; start_time: string; end_time: string; grace_minutes: number | null; weekly_off: string } {
@@ -19,51 +22,7 @@ export function shiftFor(emp: Row): { name: string; start_time: string; end_time
   return s ? { weekly_off: 'Sunday', ...s.data } : { name: 'General Day Shift', start_time: '09:30', end_time: '18:30', grace_minutes: null, weekly_off: 'Sunday' };
 }
 
-export function evaluateAttendance(emp: Row, date: string, inIso: string, outIso: string | null) {
-  const rules = getRules();
-  const shift = shiftFor(emp);
-  const inMin = toMin(ist(new Date(inIso)).time);
-  const grace = shift.grace_minutes ?? rules.grace_minutes;
-  const late = Math.max(0, inMin - (toMin(shift.start_time) + grace));
-  const work = outIso ? Math.max(0, Math.round((Date.parse(outIso) - Date.parse(inIso)) / 60000)) : 0;
-  let status = late > 0 ? 'late' : 'present';
-  if (inMin > toMin(rules.half_day_cutoff)) status = 'half_day';
-  if (outIso && work < rules.min_hours_full_day * 60) status = 'half_day';
-  return { status, late_minutes: late, work_minutes: work };
-}
-
-export function punchIn(emp: Row, opts: { lat?: unknown; lng?: unknown; source: string }): Row {
-  if (emp.status === 'exited') bad('Exited employees cannot punch attendance.');
-  const { date } = ist();
-  if (get('SELECT id FROM attendance WHERE employee_id = ? AND date = ?', emp.id, date)) bad('Punch-in is already recorded for today.');
-  const at = now();
-  const ev = evaluateAttendance(emp, date, at, null);
-  const id = uid('att');
-  const lat = typeof opts.lat === 'number' ? opts.lat : null;
-  const lng = typeof opts.lng === 'number' ? opts.lng : null;
-  run('INSERT INTO attendance (id, employee_id, date, punch_in, status, late_minutes, source, in_lat, in_lng) VALUES (?,?,?,?,?,?,?,?,?)', id, emp.id, date, at, ev.status, ev.late_minutes, opts.source, lat, lng);
-  return get('SELECT * FROM attendance WHERE id = ?', id)!;
-}
-export function punchOut(emp: Row, opts: { lat?: unknown; lng?: unknown }): Row {
-  const { date } = ist();
-  const row = get('SELECT * FROM attendance WHERE employee_id = ? AND date = ?', emp.id, date);
-  if (!row) bad('No punch-in found for today. Punch in first.');
-  if (row!.punch_out) bad('Punch-out is already recorded for today.');
-  const at = now();
-  const ev = evaluateAttendance(emp, date, row!.punch_in, at);
-  run('UPDATE attendance SET punch_out = ?, status = ?, work_minutes = ?, out_lat = ?, out_lng = ? WHERE id = ?', at, ev.status, ev.work_minutes,
-    typeof opts.lat === 'number' ? opts.lat : null, typeof opts.lng === 'number' ? opts.lng : null, row!.id);
-  return get('SELECT * FROM attendance WHERE id = ?', row!.id)!;
-}
-export function applyCorrection(emp: Row, date: string, inTime: string, outTime: string | null, note: string): void {
-  const inIso = istToIso(date, inTime);
-  const outIso = outTime ? istToIso(date, outTime) : null;
-  const ev = evaluateAttendance(emp, date, inIso, outIso);
-  run(`INSERT INTO attendance (id, employee_id, date, punch_in, punch_out, status, work_minutes, late_minutes, source, note) VALUES (?,?,?,?,?,?,?,?,'correction',?)
-    ON CONFLICT(employee_id, date) DO UPDATE SET punch_in = excluded.punch_in, punch_out = excluded.punch_out, status = excluded.status,
-    work_minutes = excluded.work_minutes, late_minutes = excluded.late_minutes, source = 'correction', note = excluded.note`,
-    uid('att'), emp.id, date, inIso, outIso, ev.status, ev.work_minutes, ev.late_minutes, note);
-}
+// Punching, evaluation and corrections live in attendance.ts (scheduled shift windows, overnight shifts).
 
 // ───────── Holidays / working days ─────────
 export function holidaySet(branchId: string | null): Map<string, string> {
@@ -144,21 +103,12 @@ export function salaryStructure(gross: number) {
   const medical = Math.min(1250, rest); rest -= medical;
   return { basic, hra, conveyance, medical, special: round2(rest) };
 }
-/** Odisha professional tax: nil ≤ ₹1.6L p.a.; ₹125/month up to ₹3L; above ₹3L ₹200/month (₹300 in March) */
-export function professionalTax(annualGross: number, month: string): number {
-  if (annualGross <= 160000) return 0;
-  if (annualGross <= 300000) return 125;
-  return month.endsWith('-03') ? 300 : 200;
-}
-/** Monthly TDS estimate under the new tax regime (FY 2025-26 slabs, ₹75,000 standard deduction, 87A rebate up to ₹12L, 4% cess) */
-export function monthlyTds(annualGross: number): number {
-  const taxable = Math.max(0, annualGross - 75000);
-  if (taxable <= 1200000) return 0;
-  const slabs: [number, number][] = [[400000, 0], [400000, 0.05], [400000, 0.1], [400000, 0.15], [400000, 0.2], [400000, 0.25], [Infinity, 0.3]];
-  let left = taxable, tax = 0;
-  for (const [width, rate] of slabs) { const part = Math.min(left, width); tax += part * rate; left -= part; if (left <= 0) break; }
-  tax = Math.min(tax, taxable - 1200000); // marginal relief just above the rebate threshold
-  return Math.round((tax * 1.04) / 12);
+/** Statutory rules for an employee's payroll month, from the effective-dated rule table (blocked when none covers the month or state). */
+const branchState = (emp: Row): string => (get('SELECT state FROM branches WHERE id = ?', emp.branch_id)?.state as string) || 'state not set';
+export function employeeRules(emp: Row, month: string): RuleSet {
+  const days = monthDays(month);
+  const st = get('SELECT state FROM branches WHERE id = ?', emp.branch_id)?.state as string | undefined;
+  return rulesFor(days[days.length - 1], st);
 }
 
 export function computePayslip(emp: Row, month: string) {
@@ -167,10 +117,15 @@ export function computePayslip(emp: Row, month: string) {
   const shift = shiftFor(emp);
   const off = DOW.indexOf(shift.weekly_off);
   const hol = holidaySet(emp.branch_id);
-  const att = new Map(all('SELECT date, status FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ?', emp.id, days[0], days[days.length - 1]).map((a) => [a.date as string, a.status as string]));
+  // attendance belongs to its shift date, so a 31 Jan 22:00–06:00 night shift is January's even though it ends on 1 Feb
+  const attRows = all('SELECT date, status, overtime_minutes, shift_start, shift_end FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ?', emp.id, days[0], days[days.length - 1]);
+  const att = new Map(attRows.map((a) => [a.date as string, a.status as string]));
+  const otMinutes = attRows.reduce((t, a) => t + (a.status === 'missing_punch' ? 0 : Number(a.overtime_minutes) || 0), 0);
+  const missingPunch = attRows.filter((a) => a.status === 'missing_punch').length;
   const leaves = recs('leave-requests', "AND employee_id = ? AND status = 'approved'", emp.id);
   const leaveOn = (d: string) => leaves.find((l) => l.data.from_date <= d && l.data.to_date >= d);
-  const st = { month_days: days.length, present: 0, half_days: 0, paid_leave: 0, unpaid_leave: 0, holidays: 0, weekly_offs: 0, absent: 0, not_employed: 0, lop: 0, payable: 0 };
+  const st = { month_days: days.length, present: 0, half_days: 0, paid_leave: 0, unpaid_leave: 0, holidays: 0, weekly_offs: 0, absent: 0, not_employed: 0, lop: 0, payable: 0,
+    missing_punch: missingPunch, overtime_minutes: otMinutes, overtime_hours: round2(otMinutes / 60) };
   for (const d of days) {
     if (d < emp.doj || (emp.exit_date && d > emp.exit_date)) { st.not_employed++; st.lop++; continue; }
     const a = att.get(d);
@@ -199,15 +154,25 @@ export function computePayslip(emp: Row, month: string) {
   const earnings = [line('Basic', s.basic), line('House Rent Allowance (HRA)', s.hra), line('Conveyance Allowance', s.conveyance), line('Medical Allowance', s.medical), line('Special Allowance', s.special)];
   const allowances = recs('allowances', "AND employee_id = ? AND status = 'approved'", emp.id).filter((a) => a.data.month === month);
   for (const a of allowances) earnings.push({ label: a.data.allowance_type, full: Number(a.data.amount), earned: Math.round(Number(a.data.amount)) });
+  // overtime is paid only when a policy multiplier is configured (0 = recorded, not paid); rate = gross ÷ month days ÷ scheduled shift hours
+  const otMult = getRules().overtime_pay_multiplier;
+  if (otMult > 0 && otMinutes > 0) {
+    const sh = attRows.find((a) => a.shift_start && a.shift_end);
+    const shiftHours = sh ? (Date.parse(sh.shift_end) - Date.parse(sh.shift_start)) / 3600e3 : 8;
+    const amt = Math.round((gross / days.length / shiftHours) * otMult * (otMinutes / 60));
+    earnings.push({ label: `Overtime (${round2(otMinutes / 60)} h × ${otMult})`, full: amt, earned: amt });
+  }
   const earnedStd = earnings.slice(0, 5).reduce((t, e) => t + e.earned, 0);
   const grossEarned = earnings.reduce((t, e) => t + e.earned, 0);
   const earnedBasic = earnings[0].earned;
-  const pf = Math.round(Math.min(earnedBasic, 15000) * 0.12);
-  const esiApplicable = gross > 0 && gross <= 21000;
-  const esi = esiApplicable ? Math.ceil(earnedStd * 0.0075) : 0;
-  const pt = grossEarned > 0 ? professionalTax(gross * 12, month) : 0;
-  const tds = grossEarned > 0 ? Math.round(monthlyTds(gross * 12) * ratio) : 0;
-  const deductions = [{ label: 'Provident Fund (12% of Basic, wage ceiling ₹15,000)', amount: pf }, { label: 'ESI (0.75% of Gross)', amount: esi }, { label: 'Professional Tax (Odisha)', amount: pt }, { label: 'TDS (Income Tax)', amount: tds }]
+  const R = employeeRules(emp, month);
+  const pf = Math.round(Math.min(earnedBasic, R.pf.wage_ceiling) * R.pf.employee_rate);
+  const esiApplicable = gross > 0 && gross <= R.esi.gross_limit;
+  const esi = esiApplicable ? Math.ceil(earnedStd * R.esi.employee_rate) : 0;
+  const pt = grossEarned > 0 ? professionalTax(R.pt, gross * 12, month) : 0;
+  const tds = grossEarned > 0 ? Math.round(monthlyTds(R.tax, gross * 12) * ratio) : 0;
+  const pct = (r: number) => `${round2(r * 100)}%`;
+  const deductions = [{ label: `Provident Fund (${pct(R.pf.employee_rate)} of Basic, wage ceiling ₹${R.pf.wage_ceiling.toLocaleString('en-IN')})`, amount: pf }, { label: `ESI (${pct(R.esi.employee_rate)} of Gross)`, amount: esi }, { label: `Professional Tax (${branchState(emp)})`, amount: pt }, { label: 'TDS (Income Tax)', amount: tds }]
     .filter((d) => d.amount > 0 || d.label.startsWith('Provident'));
   let room = grossEarned - pf - esi - pt - tds;
   const loanEmis: { loan_id: string; amount: number }[] = [];
@@ -223,7 +188,8 @@ export function computePayslip(emp: Row, month: string) {
       pan: emp.pan, uan: emp.uan, esi_no: emp.esi_no, bank_name: emp.bank_name, bank_account: emp.bank_account, ifsc: emp.ifsc },
     month, attendance: st, monthly_gross: gross, earnings, deductions, loan_emis: loanEmis,
     lop_amount: Math.max(0, Math.round(gross - earnedStd)), gross_earned: grossEarned, total_deductions: totalDed, net, net_words: rupeesInWords(net),
-    employer: { pf: pf, esi: esiApplicable ? Math.ceil(earnedStd * 0.0325) : 0 },
+    employer: { pf: Math.round(Math.min(earnedBasic, R.pf.wage_ceiling) * R.pf.employer_rate), esi: esiApplicable ? Math.ceil(earnedStd * R.esi.employer_rate) : 0 },
+    rule_ids: R.ids, unreviewed_rules: R.unreviewed,
   };
 }
 
@@ -236,15 +202,28 @@ export function processPayroll(month: string, user: SessionUser): Row {
     const days = monthDays(month);
     const emps = all("SELECT * FROM employees WHERE doj <= ? AND (exit_date IS NULL OR exit_date >= ?) AND monthly_gross > 0 ORDER BY code", days[days.length - 1], days[0]);
     if (emps.length === 0) bad('No employees are eligible for payroll in this month.');
+    // an employee whose Full & Final settlement already pays this month's salary is left out, so the salary is never paid twice
+    const settled = new Set(recs('fnf-settlements', "AND status IN ('pending','approved','paid')").filter((f) => String(f.data.last_working_day ?? '').slice(0, 7) === month
+      && Number((f.data.earnings ?? [])[0]?.amount) > 0).map((f) => f.employee_id as string));
+    // every employee must be covered by statutory rules before anything is written: unsupported months and states stay blocked
+    const blocked: string[] = [];
+    for (const e of emps) { try { employeeRules(e, month); } catch (err) { blocked.push(`${e.code}: ${(err as Error).message}`); } }
+    if (blocked.length) throw new HttpError(422, blocked.length === 1 ? blocked[0] : `${blocked.length} employees are blocked. ${blocked[0]}`);
     const id = runRow?.id ?? uid('run');
     if (runRow) run('DELETE FROM payslips WHERE run_id = ?', id);
     else run("INSERT INTO payroll_runs (id, month, status) VALUES (?,?, 'processed')", id, month);
-    const totals = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0 };
+    flagStalePunches();   // open punches that were never closed become visible “missing punch” days before pay is calculated
+    const totals = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0, missing_punches: 0, overtime_hours: 0,
+      settled_via_fnf: 0, rule_ids: [] as string[], unreviewed_rules: [] as string[] };
     for (const e of emps) {
+      if (settled.has(e.id)) { totals.settled_via_fnf++; continue; }
       const p = computePayslip(e, month);
       run('INSERT INTO payslips (id, run_id, employee_id, branch_id, month, data, gross, deductions, net) VALUES (?,?,?,?,?,?,?,?,?)', uid('ps'), id, e.id, e.branch_id, month, JSON.stringify(p), p.gross_earned, p.total_deductions, p.net);
       totals.employees++; totals.gross += p.gross_earned; totals.deductions += p.total_deductions; totals.net += p.net;
       totals.employer_pf += p.employer.pf; totals.employer_esi += p.employer.esi; totals.lop_days += p.attendance.lop;
+      totals.missing_punches += p.attendance.missing_punch;
+      for (const r of p.rule_ids) if (!totals.rule_ids.includes(r)) totals.rule_ids.push(r);
+      for (const r of p.unreviewed_rules) if (!totals.unreviewed_rules.includes(r)) totals.unreviewed_rules.push(r); totals.overtime_hours = round2(totals.overtime_hours + p.attendance.overtime_hours);
     }
     run("UPDATE payroll_runs SET status = 'processed', processed_by = ?, processed_at = ?, approved_by = NULL, approved_at = NULL, remarks = NULL, totals = ? WHERE id = ?", user.id, now(), JSON.stringify(totals), id);
     audit(user, runRow ? 'PAYROLL_REPROCESSED' : 'PAYROLL_PROCESSED', 'payroll_run', id, { month, ...totals });
@@ -270,8 +249,8 @@ export function computeFnf(emp: Row, input: Row) {
   const elDays = Math.max(0, el ? el.allotted - el.used : 0);
   const encash = Math.round((s.basic / 26) * elDays);
   const serviceYears = (Date.parse(lwd) - Date.parse(emp.doj)) / (365.25 * 864e5);
-  const gratuityYears = serviceYears >= 4.8 ? Math.round(serviceYears) : 0;
-  const gratuity = Math.round((15 / 26) * s.basic * gratuityYears);
+  const G = employeeRules(emp, month).gratuity;
+  const { years: gratuityYears, amount: gratuity } = gratuityCalc(G, s.basic, serviceYears);
   const resign = recs('resignations', "AND employee_id = ? AND status IN ('accepted','completed')", emp.id)[0];
   const served = resign ? Math.max(0, Math.round((Date.parse(lwd) - Date.parse(resign.data.resignation_date)) / 864e5)) : null;
   const shortfall = Math.max(0, Math.min(365, Number(input.notice_shortfall_days ?? (served == null ? 0 : Math.max(0, (emp.notice_days ?? 30) - served)))));
@@ -285,7 +264,7 @@ export function computeFnf(emp: Row, input: Row) {
   const earnings = [
     { label: paidAlready ? `Salary for ${month} (already paid via payroll)` : `Salary for ${daysWorked} day(s) of ${month}`, amount: salaryDue },
     { label: `Leave encashment (${elDays} EL × Basic/26)`, amount: encash },
-    { label: gratuityYears ? `Gratuity (15/26 × Basic × ${gratuityYears} yrs)` : 'Gratuity (not eligible — under 5 years of service)', amount: gratuity },
+    { label: gratuityYears ? `Gratuity (${G.days_factor}/${G.month_days} × Basic × ${gratuityYears} yrs${gratuity >= G.ceiling ? ', statutory ceiling' : ''})` : 'Gratuity (not eligible — under 5 years of service)', amount: gratuity },
     { label: 'Approved unpaid expense / travel claims', amount: Math.round(claims) },
     { label: 'Bonus / other earnings', amount: bonus },
   ];

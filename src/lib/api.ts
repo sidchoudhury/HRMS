@@ -1,4 +1,5 @@
 // Fetch wrapper: bearer access token kept in memory, silent refresh through the HttpOnly cookie.
+import { impossibleDates } from '../../shared/dates.ts';
 const BASE = '/api/v1';
 let token: string | null = null;
 let branch = 'all';
@@ -39,6 +40,8 @@ async function raw(method: string, path: string, body?: unknown): Promise<Respon
   });
 }
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
+  const badDates = body === undefined ? [] : impossibleDates(body);
+  if (badDates.length) throw new ApiError(`That date does not exist on the calendar (${badDates.join(', ')}). Please pick a real date.`, 400);
   let res = await raw(method, path, body);
   if (res.status === 401 && !path.startsWith('/auth/')) {
     const s = await refreshSession();

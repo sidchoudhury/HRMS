@@ -33,7 +33,7 @@ const REQUESTS: { name: string; label: string; icon: LucideIcon; tone: string }[
   { name: 'activity-logs', label: 'Work Log', icon: ClipboardList, tone: 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200' },
   { name: 'resignations', label: 'Resignation', icon: FileText, tone: 'bg-stone-200 text-stone-700 dark:bg-stone-700 dark:text-stone-200' },
 ];
-const ATT_TONE: Record<string, string> = { present: 'bg-emerald-500', late: 'bg-amber-500', half_day: 'bg-orange-500', absent: 'bg-rose-500', leave: 'bg-sky-500', holiday: 'bg-violet-500', weekly_off: 'bg-slate-400' };
+const ATT_TONE: Record<string, string> = { present: 'bg-emerald-500', late: 'bg-amber-500', half_day: 'bg-orange-500', missing_punch: 'bg-rose-600', absent: 'bg-rose-500', leave: 'bg-sky-500', holiday: 'bg-violet-500', weekly_off: 'bg-slate-400' };
 
 function useRequests() {
   const { can } = useAuth();
@@ -203,7 +203,7 @@ function AttendanceScreen() {
             <div key={r.id} className="flex items-center gap-3 px-4 py-3">
               <div className="w-11 shrink-0 text-center"><p className="text-lg leading-none font-extrabold tabular-nums">{r.date.slice(8)}</p><p className="muted text-[10px] font-semibold uppercase">{new Date(r.date + 'T00:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' })}</p></div>
               <span className={`h-9 w-1 shrink-0 rounded-full ${ATT_TONE[r.status] ?? 'bg-slate-300'}`} />
-              <div className="min-w-0 flex-1"><p className="text-sm font-semibold tabular-nums">{fmtTime(r.punch_in)} – {r.punch_out ? fmtTime(r.punch_out) : '…'}</p><p className="muted text-xs">{hours(r.work_minutes)}{r.late_minutes ? ` · late ${r.late_minutes} min` : ''}</p></div>
+              <div className="min-w-0 flex-1"><p className="text-sm font-semibold tabular-nums">{fmtTime(r.punch_in)} – {r.punch_out ? fmtTime(r.punch_out) : '…'}{r.punch_out && r.shift_end && r.shift_start && r.shift_end.slice(0, 10) !== r.shift_start.slice(0, 10) ? ' (+1 day)' : ''}</p><p className="muted text-xs">{hours(r.work_minutes)}{r.overtime_minutes ? ` · OT ${hours(r.overtime_minutes)}` : ''}{r.late_minutes ? ` · late ${r.late_minutes} min` : ''}</p></div>
               <Badge status={r.status} />
             </div>
           ))}

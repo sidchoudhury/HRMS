@@ -1,10 +1,12 @@
 // First-run bootstrap: canonical branch master, default shift, statutory holidays and policy defaults. No sample business data is seeded;
 // the five demo login profiles are created only while demo accounts are enabled.
 import { all, get, run, now, uid, tx, getSetting, setSetting, createBackup } from './db.ts';
+import { seedStatutoryRules } from './statutory.ts';
 import { ist, audit } from './util.ts';
 import { recs } from './domain.ts';
 import { hashPassword, verifyPassword, DEMO_ACCOUNTS, DEMO_DISABLED, PREVIEW_ADMIN, tempPassword } from './auth.ts';
 import { ensureBalances } from './domain.ts';
+import { flagStalePunches } from './attendance.ts';
 import { createLifecycle } from './routes.ts';
 import { insertRecord } from './engine.ts';
 import { COLLECTION_MAP } from '../shared/collections.ts';
@@ -129,6 +131,7 @@ export function bootstrap(): void {
   }
   ensureMasters();
   ensureBirthdayTemplates();
+  seedStatutoryRules();
 
   // Demo accounts are available in dev and published builds unless DISABLE_DEMO_ACCOUNTS=true
   // When enabled, every demo login is re-activated on startup (whatever state it was left in) with its published password and role.
@@ -152,6 +155,7 @@ export function bootstrap(): void {
   }
   ownerHandover();
   // housekeeping
+  flagStalePunches();
   run('DELETE FROM refresh_tokens WHERE expires_at < ?', new Date(Date.now() - 7 * 864e5).toISOString());
   for (const e of all("SELECT id FROM employees WHERE status != 'exited'")) ensureBalances(e.id, ist().year);
 }

@@ -20,7 +20,7 @@ Configuration (see `.env.example`): `PORT`, `HRMS_DATA_DIR` (default `./data`), 
 
 A new installation has **no employees and no demo logins**. On first start the server creates one administrator login, `ADMIN_EMAIL` (default `owner@zkcindia.com`) with `ADMIN_PASSWORD`, or a one-time password printed in the server log; the password must be changed at first sign-in. Add your real employees from there.
 
-Demo mode is optional. Start with `ENABLE_DEMO_ACCOUNTS=true` to get the five demo logins below, each with a bare demo employee profile, and the Demo Accounts panel on the sign-in page (`DISABLE_DEMO_ACCOUNTS=true` always overrides it).
+Demo mode is optional and only for throw-away demo installations. Start with `ENABLE_DEMO_ACCOUNTS=true` (on a production server — `NODE_ENV=production`, Vercel or a Postgres database — `HRMS_ISOLATED_DEMO=true` is also required, confirming the installation holds no real data) to get the five demo logins below, each with a bare demo employee profile, and the Demo Accounts panel on the sign-in page (`DISABLE_DEMO_ACCOUNTS=true` always overrides it).
 
 | Role | Email | Password | Home |
 |---|---|---|---|
@@ -97,6 +97,19 @@ Payload (both directions). Branches are matched by `code`; unknown codes are cre
 Banks are matched by `code`; `branch_name`, `ifsc`, `account_no` (the company's own account, shown in full only to the Super Administrator) and `active` are optional, and a field left empty keeps its current value. Any of `company`, `branches` and `banks` may be sent alone; `"replace": true` only deactivates entries of the lists that are present. A new install has no banks until the first sync. Once the bank master has entries, an employee's bank is picked from it (Add/Edit Employee and the KYC bank upload) and other names are rejected; bank names already saved on employees are left as they are.
 
 Every sync is written to the audit trail. Until the first sync, HRMS shows the three seeded branches.
+
+## Statutory payroll rules (review before use)
+
+PF, ESI, professional tax, income tax (TDS) and gratuity values are stored as **effective-dated rule versions** (Payroll → Statutory rules),
+each with a jurisdiction (India, or the branch's state for professional tax), an effective period, a cited source and a review record.
+
+- Upgrading creates the values this software has always used, marked **unreviewed**. Payroll can still be calculated, but it
+  **cannot be approved** until Finance or the Super Administrator has reviewed every rule the run used and recorded what they checked it against.
+- A month or state with no rule is **blocked** (for example a branch outside Odisha, or a month before April 2025). Nothing is guessed.
+- A change is added as a new version from a date (`POST /api/v1/statutory-rules`); the previous version ends the day before. Approved and paid
+  payslips are stored and never recalculated.
+- The seeded income-tax rule is FY 2025-26 (new regime) and is open-ended: confirm it for later financial years before approving.
+  Labour Welfare Fund, arrears and old-regime declarations are not modelled. These rules are not legal advice. A qualified payroll reviewer must confirm them before payroll is used for real.
 
 ## Optional integrations
 

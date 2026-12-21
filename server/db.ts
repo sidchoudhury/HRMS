@@ -1,3 +1,4 @@
+import { clockNow } from './clock.ts';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -100,6 +101,9 @@ CREATE TABLE IF NOT EXISTS records (
 CREATE INDEX IF NOT EXISTS records_coll ON records(collection, employee_id);
 `;
 
+// Modules that keep reference data in the database (e.g. statutory rules) register here, so it is present after every open, migration and restore.
+const openHooks: (() => void)[] = [];
+export const afterOpen = (fn: () => void): void => { openHooks.push(fn); };
 export function openDb(): void {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   _db = new DatabaseSync(DB_FILE);
@@ -113,6 +117,50 @@ export function openDb(): void {
   if (!(_db.prepare('PRAGMA table_info(lifecycle)').all() as Row[]).some((c) => c.name === 'extras')) _db.exec('ALTER TABLE lifecycle ADD COLUMN extras TEXT');
   for (const c of ['personal_email', 'official_phone']) if (!cols.has(c)) _db.exec(`ALTER TABLE employees ADD COLUMN ${c} TEXT`);
   if (!(_db.prepare('PRAGMA table_info(branches)').all() as Row[]).some((c) => c.name === 'company')) _db.exec('ALTER TABLE branches ADD COLUMN company TEXT');
+  runMigrations();
+  for (const fn of openHooks) fn();
+}
+
+// ───────── Versioned migrations ─────────
+// Each migration runs once, in order, inside a transaction, and is recorded in schema_migrations.
+// A database that already holds employees is copied with VACUUM INTO before the first pending migration runs.
+const MIGRATIONS: { version: number; name: string; up: string }[] = [
+  { version: 1, name: 'overnight shifts: scheduled shift window, overtime, early leave; branch time zone', up: `
+    ALTER TABLE attendance ADD COLUMN shift_start TEXT;
+    ALTER TABLE attendance ADD COLUMN shift_end TEXT;
+    ALTER TABLE attendance ADD COLUMN overtime_minutes INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE attendance ADD COLUMN early_leave_minutes INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX IF NOT EXISTS attendance_open ON attendance(employee_id) WHERE punch_out IS NULL;
+    ALTER TABLE branches ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata';` },
+  { version: 2, name: 'effective-dated statutory payroll rules with source and review record', up: `
+    CREATE TABLE statutory_rules (id TEXT PRIMARY KEY, kind TEXT NOT NULL, jurisdiction TEXT NOT NULL, effective_from TEXT NOT NULL, effective_to TEXT,
+      params TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unreviewed', created_by TEXT, created_at TEXT NOT NULL,
+      reviewed_by TEXT, reviewed_at TEXT, review_notes TEXT);
+    CREATE INDEX statutory_rules_lookup ON statutory_rules(kind, jurisdiction, effective_from);` },
+  { version: 3, name: 'idempotent ERP posting outbox for payroll journals', up: `
+    CREATE TABLE erp_postings (id TEXT PRIMARY KEY, idem_key TEXT NOT NULL UNIQUE, run_id TEXT NOT NULL, journal TEXT NOT NULL, status TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, external_ref TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);` },
+];
+export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+function runMigrations(): void {
+  _db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+  const done = new Set((_db.prepare('SELECT version FROM schema_migrations').all() as Row[]).map((r) => Number(r.version)));
+  const pending = MIGRATIONS.filter((m) => !done.has(m.version));
+  if (!pending.length) return;
+  const hasData = Number((_db.prepare('SELECT count(*) c FROM employees').get() as Row).c) > 0;
+  if (hasData) {
+    const b = createBackup(`premigrate${pending[0].version}`);
+    console.log(`[migrate] Backup before schema migration: ${b.name}`);
+  }
+  for (const m of pending) {
+    _db.exec('BEGIN');
+    try {
+      _db.exec(m.up);
+      _db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)').run(m.version, m.name, now());
+      _db.exec('COMMIT');
+      console.log(`[migrate] Applied ${m.version}: ${m.name}`);
+    } catch (e) { _db.exec('ROLLBACK'); throw e; }
+  }
 }
 /** number of rows changed on this connection so far */
 export const totalChanges = (): number => Number((_db.prepare('SELECT total_changes() c').get() as Row).c);
@@ -147,7 +195,7 @@ export function tx<T>(fn: () => T): T {
 }
 
 export const uid = (prefix = ''): string => (prefix ? prefix + '_' : '') + crypto.randomBytes(8).toString('hex');
-export const now = (): string => new Date().toISOString();
+export const now = (): string => clockNow().toISOString();
 
 export function getSetting<T>(key: string, fallback: T): T {
   const r = get('SELECT value FROM settings WHERE key = ?', key);

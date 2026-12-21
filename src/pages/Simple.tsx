@@ -23,8 +23,35 @@ function TabbedPage({ title, subtitle, icon, badge, tabs, top }: { title: string
   );
 }
 
+/** Hired candidate → employee record (idempotent on the server: a retry returns the same employee). */
+function ConvertCandidate({ rec, reload }: { rec: Rec; reload: () => void }) {
+  const { can } = useAuth();
+  const { toast, fail } = useToast();
+  const [form, setForm] = useState({ email: '', doj: '' });
+  const [busy, setBusy] = useState(false);
+  const [temp, setTemp] = useState<string | null>(null);
+  if (rec.status !== 'hired') return null;
+  if (rec.data.employee_code) return <p className="muted text-sm">Employee record <b>{rec.data.employee_code}</b> created from this candidate.{temp && <> One-time password: <code>{temp}</code> (shown once)</>}</p>;
+  if (!can('employees', 'create')) return null;
+  const go = async () => {
+    setBusy(true);
+    try { const r = await api.post(`/candidates/${rec.id}/convert`, form); setTemp(r.temp_password ?? null); toast(r.already_converted ? `Already converted: ${r.code}` : `Employee ${r.code} created.`); reload(); }
+    catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  return (
+    <Card className="p-4">
+      <CardHeader title="Create employee record" subtitle="Uses the candidate's details. Complete the rest in Employees and Onboarding." />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Official email" required><input className="input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+        <Field label="Date of joining" required><input className="input" type="date" value={form.doj} onChange={(e) => setForm({ ...form, doj: e.target.value })} /></Field>
+      </div>
+      <Button className="mt-3" icon={CheckCircle2} loading={busy} onClick={go}>Create employee</Button>
+    </Card>
+  );
+}
+
 export const Recruitment = () => <TabbedPage title="Recruitment & ATS" subtitle="Job openings and the candidate pipeline from application to hire." icon={Briefcase}
-  tabs={[{ key: 'c', label: 'Candidate Pipeline', collection: 'candidates' }, { key: 'j', label: 'Job Openings', collection: 'job-openings' }]} />;
+  tabs={[{ key: 'c', label: 'Candidate Pipeline', collection: 'candidates', props: { extraDetail: (rec, reload) => <ConvertCandidate rec={rec} reload={reload} /> } }, { key: 'j', label: 'Job Openings', collection: 'job-openings' }]} />;
 
 export const Performance = () => <TabbedPage title="Performance & OKRs" subtitle="Cycles, KPI templates, goals, reviews, appraisals, 360° feedback, PIPs and promotions." icon={Target}
   tabs={[{ key: 'goals', label: 'Goals & OKRs', collection: 'goals' }, { key: 'reviews', label: 'Quarterly Reviews', collection: 'reviews' }, { key: 'appraisals', label: 'Annual Appraisals', collection: 'appraisals' },

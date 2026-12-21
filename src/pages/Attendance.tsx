@@ -59,10 +59,11 @@ export function PunchCard({ onChange }: { onChange?: () => void }) {
           <div className="flex items-center justify-between gap-3">
             {a ? <Badge status={a.status} label={a.status === 'late' ? `Late · ${a.late_minutes} min` : undefined} /> : <Badge status="not_in" label="Not punched in" />}
             {!a ? <Button icon={LogIn} loading={busy} onClick={() => punch('in')}>Punch In</Button>
-              : !a.punch_out ? <Button variant="danger" icon={LogOut} loading={busy} onClick={() => punch('out')}>Punch Out</Button>
+              : !a.punch_out && a.status !== 'missing_punch' ? <Button variant="danger" icon={LogOut} loading={busy} onClick={() => punch('out')}>Punch Out</Button>
               : <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Day complete ✓</span>}
           </div>
-          <p className="muted flex items-center gap-1 text-[11px]"><MapPin className="size-3" />Late after {data.shift.start_time} + {data.shift.grace_minutes ?? data.rules.grace_minutes} min grace · Half day if in after {data.rules.half_day_cutoff} or under {data.rules.min_hours_full_day} h</p>
+          {a?.status === 'missing_punch' && <p className="text-xs font-semibold text-rose-700 dark:text-rose-400">This punch-in has no punch-out. Please request an attendance correction.</p>}
+          <p className="muted flex items-center gap-1 text-[11px]"><MapPin className="size-3" />Shift {data.shift.start_time}–{data.shift.end_time}{data.shift_window?.overnight ? ` (overnight, shift of ${data.shift_date})` : ''} · Late after {data.shift.grace_minutes ?? data.rules.grace_minutes} min grace · Half day if under {data.rules.min_hours_full_day} h worked</p>
         </div>
       )}
     </Card>

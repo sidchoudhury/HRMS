@@ -2,6 +2,8 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { HttpError } from './util.ts';
+import { impossibleDates } from '../shared/dates.ts';
+import { TEST_CLOCK, setTestClock } from './clock.ts';
 import { authRouter, requireAuth } from './auth.ts';
 import { engineRouter } from './engine.ts';
 import { api } from './routes.ts';
@@ -19,7 +21,16 @@ export function createApiApp(): express.Express {
   });
   app.use('/api', express.json({ limit: '6mb' }));
   app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  // No impossible calendar date (2025-02-30, 2025-04-31 …) enters through any route, body or query: rejected before any handler runs
+  app.use('/api', (req, _res, next) => {
+    const badDates = [...impossibleDates(req.body), ...impossibleDates(req.query)];
+    next(badDates.length ? new HttpError(400, `Invalid date: ${badDates.join(', ')} does not exist on the calendar.`) : undefined);
+  });
 
+  if (TEST_CLOCK) {   // automated tests only — never set HRMS_TEST_CLOCK in a real deployment
+    console.warn('[test] HRMS_TEST_CLOCK=1: the application clock can be moved through POST /api/test/clock');
+    app.post('/api/test/clock', (req, res) => { try { setTestClock(String(req.body?.at)); res.json({ at: new Date(Date.parse(String(req.body?.at))).toISOString() }); } catch (e) { res.status(400).json({ error: (e as Error).message }); } });
+  }
   app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'indo-hrms', time: new Date().toISOString() }));
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/integrations/erp', erpRouter);

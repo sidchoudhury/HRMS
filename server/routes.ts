@@ -12,9 +12,12 @@ import type { Req, Handler, SessionUser } from './util.ts';
 import { hashPassword, tempPassword, sendMail } from './auth.ts';
 import { ROLES, MODULES, COLLECTION_MAP } from '../shared/collections.ts';
 import type { Role } from '../shared/collections.ts';
-import { punchIn, punchOut, balances, ensureBalances, getRules, DEFAULT_RULES, shiftFor, holidaySet, processPayroll, validatePayment, computeFnf, recs } from './domain.ts';
-import { pendingApprovals, insertRecord } from './engine.ts';
+import { balances, ensureBalances, getRules, DEFAULT_RULES, shiftFor, holidaySet, processPayroll, validatePayment, computeFnf, recs } from './domain.ts';
+import { punchIn, punchOut, currentAttendance, shiftWindow } from './attendance.ts';
+import { pendingApprovals, insertRecord, getRec } from './engine.ts';
 import { purgeDemoData } from './purge.ts';
+import { listRules, reviewRule, addRuleVersion } from './statutory.ts';
+import { payrollJournal, postPayrollJournal, postingsFor } from './journal.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const api = express.Router();
@@ -137,14 +140,14 @@ export function createLifecycle(employeeId: string, doj: string, complete = fals
 }
 const mayGrant = (u: SessionUser, role: string): boolean => ROLES.includes(role as Role) && (u.role === 'super_admin' || (u.role === 'hr' && (role === 'employee' || role === 'manager')));
 
-api.post('/employees', h((req, res) => {
-  need(req.user, 'employees', 'create');
-  const e = cleanEmployee(req.body ?? {});
+/** Creates an employee with a login and lifecycle record. Shared by the employee form and candidate conversion. */
+function createEmployee(u: SessionUser, body: Row, ip: string | undefined): { id: string; code: string; temp_password: string } {
+  const e = cleanEmployee(body);
   checkBank(e.bank_name);
-  const role = str(req.body?.role) || 'employee';
-  if (!mayGrant(req.user, role)) forbid('Only the Super Administrator can grant HR, Finance or Super Administrator roles.');
+  const role = str(body.role) || 'employee';
+  if (!mayGrant(u, role)) forbid('Only the Super Administrator can grant HR, Finance or Super Administrator roles.');
   if (get('SELECT id FROM employees WHERE lower(email) = ?', e.email) || get('SELECT id FROM users WHERE lower(email) = ?', e.email)) bad('An employee with this email already exists.');
-  const out = tx(() => {
+  return tx(() => {
     const maxCode = all("SELECT code FROM employees WHERE code LIKE 'EMP%'").reduce((m, r) => Math.max(m, Number(String(r.code).slice(3)) || 0), 0);
     const id = uid('emp'), code = 'EMP' + String(maxCode + 1).padStart(3, '0'), t = now();
     run(`INSERT INTO employees (id, code, name, email, phone, gender, dob, doj, department, designation, branch_id, manager_id, shift_id, employment_type, status, monthly_gross,
@@ -156,10 +159,37 @@ api.post('/employees', h((req, res) => {
     run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,?,?,?,'active',1,?)", uid('usr'), e.email, id, role, hashPassword(pw), t);
     createLifecycle(id, e.doj);
     ensureBalances(id, ist().year);
-    audit(req.user, 'EMPLOYEE_CREATED', 'employee', id, { code, name: e.name, branch_id: e.branch_id, designation: e.designation, role }, { branch: e.branch_id, ip: req.ip });
+    audit(u, 'EMPLOYEE_CREATED', 'employee', id, { code, name: e.name, branch_id: e.branch_id, designation: e.designation, role }, { branch: e.branch_id, ip });
     return { id, code, temp_password: pw };
   });
+}
+api.post('/employees', h((req, res) => {
+  need(req.user, 'employees', 'create');
+  const out = createEmployee(req.user, req.body ?? {}, req.ip);
   res.status(201).json({ ...redactEmployee(req.user, get(`${EMP_SELECT} WHERE e.id = ?`, out.id)!), temp_password: out.temp_password });
+}));
+
+/** Hired candidate → employee. Idempotent: the candidate keeps the employee id, so a retry or double click returns the same employee. */
+api.post('/candidates/:id/convert', h((req, res) => {
+  const u = req.user;
+  need(u, 'employees', 'create');
+  need(u, 'recruitment', 'view');
+  const result = tx(() => {
+    const c = getRec('candidates', String(req.params.id));
+    if (!c || (c.branch_id && !isGlobal(u) && !inEmpScope(u, { branch_id: c.branch_id } as Row))) notFound('Candidate not found');
+    const linked = c!.data.employee_id ? empRow(String(c!.data.employee_id)) : undefined;
+    if (linked) return { id: linked.id as string, created: false, temp_password: undefined as string | undefined };
+    if (c!.status !== 'hired') throw new HttpError(409, `Only a hired candidate can become an employee (this candidate is “${c!.status}”).`);
+    const job = c!.data.job_id ? getRec('job-openings', String(c!.data.job_id)) : undefined;
+    const b = req.body ?? {};
+    const out = createEmployee(u, { name: c!.data.name, phone: c!.data.phone, personal_email: c!.data.email, designation: job?.data.title, department: job?.data.department,
+      branch_id: c!.branch_id ?? job?.branch_id, monthly_gross: c!.data.expected_ctc ?? 0, ...b }, req.ip);
+    c!.data.employee_id = out.id; c!.data.employee_code = out.code;
+    run('UPDATE records SET data = ?, updated_at = ? WHERE id = ?', JSON.stringify(c!.data), now(), c!.id);
+    audit(u, 'CANDIDATE_CONVERTED', 'candidates', c!.id, { employee: out.code }, { ip: req.ip });
+    return { id: out.id, created: true, temp_password: out.temp_password };
+  });
+  res.status(result.created ? 201 : 200).json({ ...redactEmployee(u, get(`${EMP_SELECT} WHERE e.id = ?`, result.id)!), temp_password: result.temp_password, already_converted: !result.created });
 }));
 
 api.patch('/employees/:id', h((req, res) => {
@@ -610,9 +640,11 @@ api.post('/lifecycle/:id/probation', h((req, res) => {
 // ───────── Attendance ─────────
 const selfEmp = (u: SessionUser): Row => { const e = empRow(u.employee_id); if (!e) bad('Your login is not linked to an employee record.'); return e!; };
 function todayState(e: Row) {
-  const { date } = ist();
-  const shift = shiftFor(e);
-  return { date, attendance: get('SELECT * FROM attendance WHERE employee_id = ? AND date = ?', e.id, date) ?? null, shift, rules: getRules(), holiday: holidaySet(e.branch_id).get(date) ?? null,
+  // “today” is the current shift: after midnight a night-shift worker still sees (and closes) the shift that began yesterday
+  const { shift_date: date, attendance } = currentAttendance(e);
+  const shift = shiftFor(e), w = shiftWindow(e, date);
+  return { date, shift_date: date, calendar_date: ist().date, attendance, shift, shift_window: { start: w.start.toISOString(), end: w.end.toISOString(), overnight: w.overnight, timezone: w.tz },
+    rules: getRules(), holiday: holidaySet(e.branch_id).get(date) ?? null,
     leave: recs('leave-requests', "AND employee_id = ? AND status = 'approved'", e.id).find((l) => l.data.from_date <= date && l.data.to_date >= date)?.data ?? null };
 }
 api.get('/attendance/today', h((req, res) => { need(req.user, 'attendance', 'view'); res.json(todayState(selfEmp(req.user))); }));
@@ -648,7 +680,7 @@ api.get('/attendance/board', h((req, res) => {
   const sc = empScopeSql(req.user, 'e', req.query.branch);
   const onLeave = new Set(recs('leave-requests', "AND status = 'approved'").filter((l) => l.data.from_date <= date && l.data.to_date >= date).map((l) => l.employee_id));
   res.json(all(`SELECT e.id, e.code, e.name, e.designation, b.name AS branch_name, a.punch_in, a.punch_out, a.status, a.late_minutes, a.work_minutes, a.source
-    FROM employees e JOIN branches b ON b.id = e.branch_id LEFT JOIN attendance a ON a.employee_id = e.id AND a.date = ? WHERE ${sc.sql} AND e.status != 'exited' ORDER BY e.name`, date, ...sc.params)
+    FROM employees e JOIN branches b ON b.id = e.branch_id LEFT JOIN attendance a ON a.id = COALESCE((SELECT o.id FROM attendance o WHERE o.employee_id = e.id AND o.punch_out IS NULL AND o.status != 'missing_punch' AND o.date >= ? ORDER BY o.punch_in DESC LIMIT 1), (SELECT t.id FROM attendance t WHERE t.employee_id = e.id AND t.date = ?)) WHERE ${sc.sql} AND e.status != 'exited' ORDER BY e.name`, addDays(date, -1), date, ...sc.params)
     .map((r) => ({ ...r, state: r.punch_in ? r.status : onLeave.has(r.id) ? 'on_leave' : 'not_in' })));
 }));
 function kioskEmployee(u: SessionUser, code: unknown): Row {
@@ -683,7 +715,12 @@ api.get('/settings/attendance-rules', h((_req, res) => res.json(getRules())));
 api.put('/settings/attendance-rules', h((req, res) => {
   need(req.user, 'rules', 'edit');
   const b = req.body ?? {};
-  const r = { grace_minutes: Math.round(Number(b.grace_minutes)), half_day_cutoff: str(b.half_day_cutoff), min_hours_full_day: Number(b.min_hours_full_day), allow_remote_punch: b.allow_remote_punch !== false };
+  const cur = getRules();
+  const r = { grace_minutes: Math.round(Number(b.grace_minutes)), half_day_cutoff: str(b.half_day_cutoff), min_hours_full_day: Number(b.min_hours_full_day), allow_remote_punch: b.allow_remote_punch !== false,
+    overtime_min_minutes: b.overtime_min_minutes == null ? cur.overtime_min_minutes : Math.round(Number(b.overtime_min_minutes)),
+    overtime_pay_multiplier: b.overtime_pay_multiplier == null ? cur.overtime_pay_multiplier : Number(b.overtime_pay_multiplier) };
+  if (!(r.overtime_min_minutes >= 0 && r.overtime_min_minutes <= 240)) bad('Minimum overtime must be 0–240 minutes.');
+  if (!(r.overtime_pay_multiplier >= 0 && r.overtime_pay_multiplier <= 3)) bad('Overtime pay multiplier must be between 0 (unpaid) and 3.');
   if (!(r.grace_minutes >= 0 && r.grace_minutes <= 120)) bad('Grace period must be 0–120 minutes.');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(r.half_day_cutoff)) bad('Half-day cut-off must be a valid time.');
   if (!(r.min_hours_full_day >= 1 && r.min_hours_full_day <= 12)) bad('Minimum hours for a full day must be between 1 and 12.');
@@ -801,6 +838,36 @@ api.get('/payroll-runs/:id', h((req, res) => {
   const slips = all(`${SLIP_SQL} WHERE p.run_id = ? ${typeof b === 'string' && b && b !== 'all' ? 'AND p.branch_id = ?' : ''} ORDER BY e.code`, r!.id, ...(typeof b === 'string' && b && b !== 'all' ? [b] : []));
   res.json({ run: runView(r!), payslips: slips.map((s) => slipView(s)) });
 }));
+// ───────── Payroll accounting journal (balanced, idempotent ERP posting outbox; no live ERP write adapter) ─────────
+const financeOnly = (u: SessionUser) => { need(u, 'payroll', 'view'); if (!['super_admin', 'finance'].includes(u.role)) forbid('Payroll journals are restricted to Finance and the Super Administrator.'); };
+api.get('/payroll-runs/:id/journal', h((req, res) => { financeOnly(req.user); res.json({ journal: payrollJournal(String(req.params.id)), postings: postingsFor(String(req.params.id)) }); }));
+api.post('/payroll-runs/:id/journal/post', h((req, res) => {
+  financeOnly(req.user);
+  const p = postPayrollJournal(String(req.params.id));
+  audit(req.user, 'PAYROLL_JOURNAL_POST', 'payroll_run', String(req.params.id), { key: p.idem_key, status: p.status, attempts: p.attempts, ref: p.external_ref }, { ip: req.ip });
+  res.json(p);
+}));
+
+// ───────── Statutory payroll rules (effective-dated, reviewed) ─────────
+api.get('/statutory-rules', h((req, res) => {
+  need(req.user, 'payroll', 'view');
+  if (!payrollWide(req.user)) forbid();
+  res.json(listRules());
+}));
+api.post('/statutory-rules', h((req, res) => {
+  const u = req.user;
+  need(u, 'payroll', 'edit');
+  const r = addRuleVersion(req.body ?? {}, u, isDate);
+  audit(u, 'STATUTORY_RULE_ADDED', 'statutory_rule', r.id as string, { kind: r.kind, jurisdiction: r.jurisdiction, effective_from: r.effective_from, source: r.source, params: r.params }, { ip: req.ip });
+  res.status(201).json(r);
+}));
+api.post('/statutory-rules/:id/review', h((req, res) => {
+  const u = req.user;
+  need(u, 'payroll', 'view');
+  const r = reviewRule(String(req.params.id), u, String(req.body?.notes ?? ''));
+  audit(u, 'STATUTORY_RULE_REVIEWED', 'statutory_rule', r.id as string, { kind: r.kind, jurisdiction: r.jurisdiction, effective_from: r.effective_from, notes: r.review_notes }, { ip: req.ip });
+  res.json(r);
+}));
 api.post('/payroll-runs/:id/decision', h((req, res) => {
   const u = req.user;
   need(u, 'payroll', 'approve');
@@ -810,6 +877,16 @@ api.post('/payroll-runs/:id/decision', h((req, res) => {
   if (r!.status !== 'processed') throw new HttpError(409, `Payroll is “${r!.status}” and cannot be actioned.`);
   if (r!.processed_by === u.id) { audit(u, 'SELF_APPROVAL_BLOCKED', 'payroll_run', r!.id, { month: r!.month }); forbid(SELF_APPROVAL); }
   const approve = req.body?.action === 'approve';
+  const pendingMissing = Number(JSON.parse(r!.totals ?? '{}').missing_punches) || 0;
+  if (approve && pendingMissing > 0 && req.body?.acknowledge_missing_punches !== true)
+    throw new HttpError(409, `${pendingMissing} attendance day(s) in this payroll have a missing punch-out and are paid as loss of pay. Correct them and reprocess, or confirm you have reviewed them.`);
+  if (approve) {
+    // payroll review gate: every statutory rule the run used must have been reviewed by a named reviewer
+    const ruleIds = (JSON.parse(r!.totals ?? '{}').rule_ids ?? []) as string[];
+    if (!ruleIds.length) throw new HttpError(409, 'This payroll was calculated before statutory rules were versioned. Reprocess it, then approve.');
+    const open = ruleIds.map((id) => get('SELECT kind, jurisdiction, effective_from, status FROM statutory_rules WHERE id = ?', id)).filter((x) => !x || x.status !== 'reviewed');
+    if (open.length) throw new HttpError(409, `Payroll review required: ${open.length} statutory rule(s) used by this run have not been reviewed (${open.map((x) => x ? `${x.kind} ${x.jurisdiction}` : 'deleted rule').join(', ')}). Review them under Payroll → Statutory rules, then approve.`);
+  }
   const remarks = str(req.body?.remarks, 400);
   if (!approve && !remarks) bad('Give a reason for sending payroll back.');
   run('UPDATE payroll_runs SET status = ?, approved_by = ?, approved_at = ?, remarks = ? WHERE id = ?', approve ? 'approved' : 'rejected', u.id, now(), remarks || null, r!.id);
@@ -828,6 +905,7 @@ api.post('/payslips/:id/pay', h((req, res) => {
   if (p!.payment_status === 'paid') throw new HttpError(409, 'Payment is already recorded for this payslip.');
   if (p!.employee_id === u.employee_id) { audit(u, 'SELF_APPROVAL_BLOCKED', 'payslip', p!.id, { month: p!.month }); forbid('You cannot record your own salary payment. Another authorised payroll user must do this.'); }
   const pay = validatePayment(req.body ?? {});
+  if (pay.payment_date < `${p!.month}-01`) bad(`Payment date cannot be before the payroll month (${p!.month}).`);
   if (pay.payment_mode !== 'Cash Receipt' && get('SELECT id FROM payslips WHERE payment_ref = ? AND payment_mode != ?', pay.payment_ref, 'Cash Receipt')) bad('This bank reference is already recorded against another payslip.');
   tx(() => {
     run("UPDATE payslips SET payment_status = 'paid', payment_mode = ?, payment_ref = ?, payment_date = ?, paid_by = ?, paid_at = ? WHERE id = ?", pay.payment_mode, pay.payment_ref, pay.payment_date, u.name, now(), p!.id);
