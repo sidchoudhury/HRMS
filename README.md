@@ -20,7 +20,7 @@ Configuration (see `.env.example`): `PORT`, `HRMS_DATA_DIR` (default `./data`), 
 
 A new installation has **no employees and no demo logins**. On first start the server creates one administrator login, `ADMIN_EMAIL` (default `owner@zkcindia.com`) with `ADMIN_PASSWORD`, or a one-time password printed in the server log; the password must be changed at first sign-in. Add your real employees from there.
 
-Demo mode is optional. Start with `ENABLE_DEMO_ACCOUNTS=true` to get the five demo logins below, each with a bare demo employee profile, and the Demo Accounts panel on the sign-in page (`DISABLE_DEMO_ACCOUNTS=true` always overrides it).
+Demo mode is optional and only for throw-away demo installations. Start with `ENABLE_DEMO_ACCOUNTS=true` (on a production server — `NODE_ENV=production`, Vercel or a Postgres database — `HRMS_ISOLATED_DEMO=true` is also required, confirming the installation holds no real data) to get the five demo logins below, each with a bare demo employee profile, and the Demo Accounts panel on the sign-in page (`DISABLE_DEMO_ACCOUNTS=true` always overrides it).
 
 | Role | Email | Password | Home |
 |---|---|---|---|
