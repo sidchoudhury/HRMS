@@ -104,6 +104,16 @@ Every sync is written to the audit trail. Until the first sync, HRMS shows the t
 - **Email** (password reset) needs SMTP details under System Settings. Without SMTP, HR is notified in-app to issue a temporary password.
 - **Maps** load OpenStreetMap tiles, so the browser needs internet access.
 
+## Owner hand-over / lost owner password
+
+The supported way to make a different email the owner, or to get back in when the owner password is lost:
+
+1. In the hosting settings (Vercel: Project → Settings → Environment Variables) add `OWNER_EMAIL` (the new owner's email) and `OWNER_PASSWORD` (a temporary password: 8+ characters with a letter and a number), then redeploy.
+2. Sign in with that email and the temporary password. The login is an active Super Administrator and must choose a new password straight away; its old sessions are signed out.
+3. Delete both variables and redeploy.
+
+It is applied once per email + password pair, so a password changed afterwards is never overwritten by a later restart, and each hand-over is recorded in the Audit Trail (`OWNER_HANDOVER`). Other logins, including the previous owner, are not changed; disable them from the app if they should no longer have access.
+
 ## Running on Vercel next to the ERP (shared Postgres)
 
 INDO HRMS can run in the same Vercel team and on the same Postgres database as the ERP, so both systems share one environment.

@@ -93,6 +93,34 @@ function ensureBirthdayTemplates(): void {
   });
 }
 
+/**
+ * Owner hand-over / recovery, the supported way to (re)gain Super Administrator access without a working login:
+ * set OWNER_EMAIL and a temporary OWNER_PASSWORD in the hosting settings and restart (redeploy). That login becomes an active
+ * Super Administrator with the temporary password and must choose a new password at first sign-in; its old sessions are signed out.
+ * It runs once per email + password pair (a salted scrypt check is kept, never the password), so a password changed afterwards is
+ * not overwritten on the next start. Every hand-over is written to the audit trail. Remove both variables once signed in.
+ */
+function ownerHandover(): void {
+  const email = (process.env.OWNER_EMAIL || '').trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
+  const pw = process.env.OWNER_PASSWORD || '';
+  if (!email && !pw) return;
+  if (!email || !pw) { console.warn('[owner] Set both OWNER_EMAIL and OWNER_PASSWORD to hand over the owner login.'); return; }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { console.warn('[owner] OWNER_EMAIL is not a valid email address; nothing changed.'); return; }
+  if (pw.length < 8 || pw.length > 128 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) { console.warn('[owner] OWNER_PASSWORD must be at least 8 characters with a letter and a number; nothing changed.'); return; }
+  const done = getSetting<{ check?: string } | null>('owner_handover', null);
+  if (done?.check && verifyPassword(`${email}\n${pw}`, done.check)) return;     // this pair was applied before
+  tx(() => {
+    const existing = get('SELECT id FROM users WHERE lower(email) = ?', email);
+    const id = existing?.id ?? uid('usr');
+    if (existing) run("UPDATE users SET role = 'super_admin', status = 'active', is_demo = 0, must_change = 1, password_hash = ? WHERE id = ?", hashPassword(pw), id);
+    else run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,NULL,'super_admin',?,'active',1,?)", id, email, hashPassword(pw), now());
+    run('UPDATE refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND user_id = ?', now(), id);
+    audit(null, 'OWNER_HANDOVER', 'user', id, { email, created: !existing, via: 'OWNER_EMAIL/OWNER_PASSWORD hosting settings' });
+    setSetting('owner_handover', { email, at: now(), check: hashPassword(`${email}\n${pw}`) });
+  });
+  console.log(`[owner] ${email} is now a Super Administrator. A new password is required at first sign-in. Remove OWNER_EMAIL and OWNER_PASSWORD from the hosting settings.`);
+}
+
 export function bootstrap(): void {
   if (!getSetting<boolean>('seeded', false)) tx(() => { seedOnce(); setSetting('seeded', true); });
   // Existing database about to receive new seed data: take an atomic VACUUM INTO backup first.
@@ -122,6 +150,7 @@ export function bootstrap(): void {
     else run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,NULL,'super_admin',?,'active',?,?)", uid('usr'), email, hashPassword(pw), PREVIEW_ADMIN ? 0 : 1, now());
     console.log(`\n[bootstrap] Demo accounts are disabled. Administrator login: ${email}${process.env.ADMIN_PASSWORD ? '' : ' / one-time password: ' + pw}\n`);
   }
+  ownerHandover();
   // housekeeping
   run('DELETE FROM refresh_tokens WHERE expires_at < ?', new Date(Date.now() - 7 * 864e5).toISOString());
   for (const e of all("SELECT id FROM employees WHERE status != 'exited'")) ensureBalances(e.id, ist().year);
