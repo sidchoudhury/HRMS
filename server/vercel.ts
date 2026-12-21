@@ -263,6 +263,16 @@ function dbError(e: unknown): string {
   return '';
 }
 export default function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  // A new browser has no refresh credential. Return the same unauthenticated
+  // status without opening the database, syncing masters or queuing a writer.
+  if (req.method === 'POST' && req.url?.split('?')[0] === '/api/v1/auth/refresh' &&
+      !(req.headers.cookie || '').split(';').some(part => part.trim().startsWith('zkc_rt='))) {
+    res.statusCode = 401;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'Not signed in' }));
+    return Promise.resolve();
+  }
   // one request at a time per function instance: the engine is synchronous and shares one database connection
   const run = queue.then(() => serve(req, res)).catch((e) => {
     console.error('[cloud] request failed:', e);
