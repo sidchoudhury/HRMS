@@ -11,7 +11,7 @@ import { fmtDateTime } from '../lib/format.ts';
 
 interface TabDef { key: string; label: string; collection: string; props?: Partial<Parameters<typeof ResourceView>[0]> }
 function TabbedPage({ title, subtitle, icon, badge, tabs, top }: { title: string; subtitle: string; icon: ComponentType<{ className?: string }>; badge?: string; tabs: TabDef[]; top?: ReactNode }) {
-  const [tab, setTab] = useState(tabs[0].key);
+  const [tab, setTab] = useState(() => { const q = new URLSearchParams(window.location.search).get('tab'); return tabs.some((t) => t.key === q) ? q! : tabs[0].key; });
   const cur = tabs.find((t) => t.key === tab)!;
   return (
     <>

@@ -9,6 +9,16 @@ import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtDateTime, fmtMonth, inr, titleCase } from '../lib/format.ts';
 import { Badge, Button, Card, CardHeader, Empty, ErrorBox, Field, Info, Modal, Spinner, Table } from './ui.tsx';
 
+/** Where each record type that other forms pick from is managed (page path and tab). */
+const MANAGED_AT: Record<string, { path: string; tab?: string; page: string }> = {
+  'perf-cycles': { path: '/performance', tab: 'cycles', page: 'Performance → Cycles' },
+  'job-openings': { path: '/recruitment', tab: 'j', page: 'Recruitment → Job Openings' },
+  courses: { path: '/training', tab: 'c', page: 'Training → LMS Courses' },
+  trainers: { path: '/training', tab: 't', page: 'Training → Trainers' },
+  projects: { path: '/tasks', tab: 'projects', page: 'Tasks → Projects' },
+  'lab-tools': { path: '/tools-lab', tab: 't', page: 'Tools Lab → Tool Custody' },
+};
+
 export interface Rec {
   id: string; collection: string; status: string | null; branch_id: string | null; branch_name: string | null;
   employee_id: string | null; employee_name: string | null; employee_code: string | null; employee_designation: string | null;
@@ -30,10 +40,68 @@ export function displayValue(f: FieldDef, rec: { data: Record<string, any>; refs
   }
 }
 
-export function FieldInput({ f, value, onChange, refOptions }: { f: FieldDef; value: any; onChange: (v: any) => void; refOptions?: Record<string, Rec[]> }) {
+function EmptyChoice({ text, href, where, children }: { text: string; href?: string; where?: string; children?: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-dashed border-amber-400/60 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+      {text}{href && where && <> Add one in <a className="font-semibold underline" href={href} target="_blank" rel="noreferrer">{where}</a> (opens in a new tab), then come back.</>}
+      {children}
+    </div>
+  );
+}
+
+/** Pick from another list. When that list is empty the form says so and, if the user may, lets them add an entry right here. */
+function RefSelect({ f, value, onChange, options, reload }: { f: FieldDef; value: any; onChange: (v: any) => void; options?: Rec[]; reload?: (created?: Rec) => void }) {
+  const { user, can } = useAuth();
+  const { fail } = useToast();
+  const def = COLLECTION_MAP[f.ref!];
+  const where = MANAGED_AT[f.ref!];
+  const [adding, setAdding] = useState(false);
+  const [vals, setVals] = useState<Record<string, any>>({});
+  const [busy, setBusy] = useState(false);
+  const mayCreate = !!def && !def.noCreate && can(def.module, 'create') && (!def.manageRoles || def.manageRoles.includes(user!.role));
+  const quickFields = (def?.fields ?? []).filter((x) => x.required && !x.computed && !['ref', 'employee', 'image'].includes(x.type));
+  const label = (def?.singular ?? f.label).toLowerCase();
+  const save = async () => {
+    const missing = quickFields.find((x) => vals[x.key] === undefined || vals[x.key] === '');
+    if (missing) { fail(new Error(`${missing.label} is required.`)); return; }
+    setBusy(true);
+    try { const rec = await api.post<Rec>(`/${def.name}`, { data: vals }); reload?.(rec); onChange(rec.id); setAdding(false); setVals({}); }
+    catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  if (!options) return <select className="input" disabled><option>Loading…</option></select>;
+  const form = adding && (
+    <div role="group" aria-label={`New ${label}`} className="mt-2 space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700" onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}>
+      <p className="text-xs font-semibold">New {label}</p>
+      {quickFields.map((x) => <div key={x.key}><span className="label">{x.label}<span className="text-rose-500"> *</span></span><FieldInput f={{ ...x, label: x.label }} value={vals[x.key]} onChange={(v) => setVals((p) => ({ ...p, [x.key]: v }))} ariaLabel={x.label} /></div>)}
+      <div className="flex gap-2"><Button type="button" size="sm" loading={busy} aria-label={`Add ${label}`} onClick={(e) => { e.preventDefault(); save(); }}>Add {label}</Button><Button type="button" size="sm" variant="secondary" aria-label="Cancel adding" onClick={(e) => { e.preventDefault(); setAdding(false); }}>Cancel</Button></div>
+    </div>
+  );
+  if (!options.length) return (
+    <>
+      <EmptyChoice text={`No ${def?.label.toLowerCase() ?? 'options'} have been added yet.`} href={mayCreate ? undefined : where && `${where.path}${where.tab ? `?tab=${where.tab}` : ''}`} where={where?.page}>
+        {mayCreate && !adding && <> <button type="button" aria-label={`Add a ${label} now`} className="font-semibold underline" onClick={(e) => { e.preventDefault(); setAdding(true); }}>Add a {label} now</button>{f.required ? '.' : ', or leave this empty.'}</>}
+        {!mayCreate && !where && ' Ask your HR administrator to add one.'}
+      </EmptyChoice>
+      {form}
+    </>
+  );
+  return (
+    <>
+      <div className="flex gap-2">
+        <select className="input" value={value ?? ''} required={f.required} onChange={(e) => onChange(e.target.value)}>
+          <option value="">Select…</option>{options.map((o) => <option key={o.id} value={o.id}>{o.data[f.refLabel!]}</option>)}
+        </select>
+        {mayCreate && !adding && <Button type="button" size="sm" variant="secondary" icon={Plus} onClick={(e) => { e.preventDefault(); setAdding(true); }} aria-label={`Add ${label}`}>New</Button>}
+      </div>
+      {form}
+    </>
+  );
+}
+
+export function FieldInput({ f, value, onChange, refOptions, onRefCreated, ariaLabel }: { f: FieldDef; value: any; onChange: (v: any) => void; refOptions?: Record<string, Rec[]>; onRefCreated?: (created?: Rec) => void; ariaLabel?: string }) {
   const { employees } = useApp();
   const { fail } = useToast();
-  const common = { className: 'input', value: value ?? '', required: f.required, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
+  const common = { className: 'input', 'aria-label': ariaLabel, value: value ?? '', required: f.required, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
   switch (f.type) {
     case 'textarea': return <textarea {...common} rows={3} maxLength={5000} />;
     case 'number': return <input {...common} type="number" step="any" min={f.min} max={f.max} inputMode="decimal" />;
@@ -42,8 +110,9 @@ export function FieldInput({ f, value, onChange, refOptions }: { f: FieldDef; va
     case 'month': return <input {...common} type="month" />;
     case 'email': return <input {...common} type="email" />;
     case 'select': return <select {...common}><option value="">Select…</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select>;
-    case 'employee': return <select {...common}><option value="">Select employee…</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.code})</option>)}</select>;
-    case 'ref': return <select {...common}><option value="">Select…</option>{(refOptions?.[f.ref!] ?? []).map((o) => <option key={o.id} value={o.id}>{o.data[f.refLabel!]}</option>)}</select>;
+    case 'employee': return employees.length ? <select {...common}><option value="">Select employee…</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.code})</option>)}</select>
+      : <EmptyChoice text="No employees yet." href="/employees" where="Employees" />;
+    case 'ref': return <RefSelect f={f} value={value} onChange={onChange} options={refOptions?.[f.ref!]} reload={onRefCreated} />;
     case 'checkbox': return <span className="flex items-center gap-2 py-2 text-sm"><input type="checkbox" className="size-4 accent-emerald-600" checked={!!value} onChange={(e) => onChange(e.target.checked)} /> Yes</span>;
     case 'image': return (
       <div className="flex items-center gap-3">
@@ -74,7 +143,8 @@ function useRefOptions(fields: FieldDef[], open: boolean) {
       .then((pairs) => { if (live) setOpts(Object.fromEntries(pairs)); });
     return () => { live = false; };
   }, [open, refs]);
-  return opts;
+  const added = (rec?: Rec) => { if (rec) setOpts((p) => ({ ...p, [rec.collection]: [...(p[rec.collection] ?? []), rec] })); };
+  return [opts, added] as const;
 }
 
 interface Props {
@@ -114,7 +184,7 @@ export function ResourceView({ collection, title, subtitle, mineOnly, hideCreate
   const pickOwner = !!def.owner && (def.anyOwner || (!isEmployee && (can(def.module, 'edit') || can(def.module, 'approve') || !!def.manageRoles)));
   const pickBranch = isGlobal && (def.branchField || def.owner === 'optional');
   const editable = def.fields.filter((f) => !f.computed);
-  const refOptions = useRefOptions([...def.fields, ...(act?.t.fields ?? [])], !!form || !!act);
+  const [refOptions, refAdded] = useRefOptions([...def.fields, ...(act?.t.fields ?? [])], !!form || !!act);
   const statuses = useMemo(() => [...new Set((data ?? []).map((r) => r.status).filter(Boolean))] as string[], [data]);
   const actionable = (data ?? []).filter((r) => r._actions.some((k) => def.transitions?.find((t) => t.key === k)?.by.includes('approver')) && !r.is_mine).length;
 
@@ -235,7 +305,7 @@ export function ResourceView({ collection, title, subtitle, mineOnly, hideCreate
             )}
             {editable.map((f) => (
               <Field key={f.key} label={f.label} required={f.required} hint={f.hint} className={f.type === 'textarea' || f.type === 'image' ? 'sm:col-span-2' : ''}>
-                <FieldInput f={f} value={form.values[f.key]} refOptions={refOptions} onChange={(v) => setForm((p) => p && { ...p, values: { ...p.values, [f.key]: v } })} />
+                <FieldInput f={f} value={form.values[f.key]} refOptions={refOptions} onRefCreated={refAdded} onChange={(v) => setForm((p) => p && { ...p, values: { ...p.values, [f.key]: v } })} />
               </Field>
             ))}
           </form>
@@ -299,7 +369,7 @@ export function ResourceView({ collection, title, subtitle, mineOnly, hideCreate
                 </select>
               </Field>
             )}
-            {(act.t.fields ?? []).map((f) => <Field key={f.key} label={f.label} required={f.required}><FieldInput f={f} value={act.values[f.key]} refOptions={refOptions} onChange={(v) => setAct((p) => p && { ...p, values: { ...p.values, [f.key]: v } })} /></Field>)}
+            {(act.t.fields ?? []).map((f) => <Field key={f.key} label={f.label} required={f.required}><FieldInput f={f} value={act.values[f.key]} refOptions={refOptions} onRefCreated={refAdded} onChange={(v) => setAct((p) => p && { ...p, values: { ...p.values, [f.key]: v } })} /></Field>)}
             {!act.t.fields?.length && !act.t.assign && <p className="text-sm">Are you sure you want to <b>{act.t.label.toLowerCase()}</b>? This action is recorded in the audit trail.</p>}
             {act.t.fields?.some((f) => f.key === 'payment_ref') && <p className="muted rounded-lg bg-amber-50 p-2.5 text-xs dark:bg-amber-500/10">Record the payment you have already made through the bank or in cash. The HRMS never initiates bank transfers.</p>}
           </form>
