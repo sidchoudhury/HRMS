@@ -59,7 +59,7 @@ function Board({ refresh, onChanged }: { refresh: number; onChanged: () => void 
 
 export default function Tasks() {
   const { can } = useAuth();
-  const [tab, setTab] = useState<'board' | 'list' | 'projects'>('board');
+  const [tab, setTab] = useState<'board' | 'list' | 'projects'>(() => (new URLSearchParams(window.location.search).get('tab') === 'projects' ? 'projects' : 'board'));
   const [n, setN] = useState(0);
   return (
     <>
