@@ -79,7 +79,7 @@ export default function Gps() {
               {!livePins.length ? <Empty title="No location shared yet" hint="Employees share from this page or while out on a gate pass." /> : (
                 <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">{livePins.map((p) => (
                   <li key={p.employee_id}><button onClick={() => setSel(p.employee_id)} className={`flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 ${sel === p.employee_id ? 'bg-violet-50 dark:bg-violet-500/10' : ''}`}>
-                    <Avatar name={p.name} size="sm" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold">{p.name}</span><span className="muted block text-xs">{fmtDateTime(p.at)}</span></span><Badge tone={p.inside ? 'info' : 'warn'} label={p.inside ? 'In geofence' : 'Outside'} /></button></li>
+                    <Avatar name={p.name} empId={p.id ?? p.employee_id} size="sm" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold">{p.name}</span><span className="muted block text-xs">{fmtDateTime(p.at)}</span></span><Badge tone={p.inside ? 'info' : 'warn'} label={p.inside ? 'In geofence' : 'Outside'} /></button></li>
                 ))}</ul>
               )}
             </Card>

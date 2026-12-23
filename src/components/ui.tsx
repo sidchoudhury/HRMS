@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Loader2, X, Inbox, Printer, AlertTriangle } from 'lucide-react';
 import { statusTone, titleCase, toneClass, initials } from '../lib/format.ts';
+import { useApp } from '../lib/ctx.tsx';
+import { AuthImg } from './AuthImg.tsx';
 
 type Icon = ComponentType<{ className?: string }>;
 const BTN = {
@@ -63,9 +65,14 @@ export function PageHeader({ title, subtitle, icon: I, actions, badge }: { title
 export const Badge = ({ status, label, tone }: { status?: string | null; label?: string; tone?: string }) => (
   <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${tone ? toneClass(tone) : statusTone(status)}`}>{label ?? titleCase(status)}</span>
 );
-export const Avatar = ({ name, size = 'md' }: { name?: string | null; size?: 'sm' | 'md' | 'lg' }) => (
-  <span className={`inline-flex shrink-0 items-center justify-center rounded-full bg-emerald-100 font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 ${size === 'sm' ? 'size-7 text-[10px]' : size === 'lg' ? 'size-14 text-lg' : 'size-9 text-xs'}`}>{initials(name)}</span>
-);
+/** Initials, or the person's profile photo: pass `photo` (photo id) or `empId` (looked up in the employee directory). */
+export function Avatar({ name, size = 'md', photo, empId }: { name?: string | null; size?: 'sm' | 'md' | 'lg' | 'xl'; photo?: string | null; empId?: string | null }) {
+  const app = useApp();
+  const id = photo ?? (empId ? app?.employees?.find((e) => e.id === empId)?.photo_id : null) ?? null;
+  const dim = size === 'sm' ? 'size-7 text-[10px]' : size === 'lg' ? 'size-14 text-lg' : size === 'xl' ? 'size-24 text-2xl' : 'size-9 text-xs';
+  const initialsEl = <span className={`inline-flex shrink-0 items-center justify-center rounded-full bg-emerald-100 font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 ${dim}`}>{initials(name)}</span>;
+  return id ? <AuthImg id={id} alt={name ? `${name}'s photo` : ''} className={`shrink-0 rounded-full ${dim}`} fallback={initialsEl} /> : initialsEl;
+}
 export const Spinner = ({ label = 'Loading…' }: { label?: string }) => (
   <div className="muted flex items-center justify-center gap-2 p-10 text-sm"><Loader2 className="size-4 animate-spin" />{label}</div>
 );

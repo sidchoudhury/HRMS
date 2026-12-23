@@ -28,7 +28,7 @@ export default function Dossier() {
       {loading && !d ? <Spinner /> : error ? <ErrorBox message={error} /> : d && (
         <>
           <Card className="mb-4 flex flex-wrap items-center gap-x-8 gap-y-4 p-5">
-            <div className="flex items-center gap-4"><Avatar name={p.name} size="lg" /><div><p className="text-xl font-extrabold text-slate-900 dark:text-white">{p.name}</p><p className="muted text-sm">{p.designation} · {p.department}</p><p className="muted text-xs">{p.code} · {p.email}</p></div></div>
+            <div className="flex items-center gap-4"><Avatar name={p.name} photo={p.photo_id} empId={p.id} size="lg" /><div><p className="text-xl font-extrabold text-slate-900 dark:text-white">{p.name}</p><p className="muted text-sm">{p.designation} · {p.department}</p><p className="muted text-xs">{p.code} · {p.email}</p></div></div>
             <Info label="Status" value={<Badge status={p.status} />} /><Info label="Branch" value={`${p.branch_name} (${p.branch_code})`} /><Info label="Reporting to" value={p.manager_name ?? '—'} />
             <Info label="Joined" value={fmtDate(p.doj)} /><Info label="Portal role" value={p.role ? ROLE_LABEL[p.role as keyof typeof ROLE_LABEL] : '—'} />
           </Card>

@@ -92,7 +92,7 @@ export default function Celebrations() {
             <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
               {data.map((c) => (
                 <button key={c.employee_id + c.type} onClick={() => open(c)} className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition hover:shadow-md ${c.in_days === 0 ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/10' : 'border-slate-200 dark:border-slate-800'}`}>
-                  <Avatar name={c.name} />
+                  <Avatar name={c.name} empId={c.id ?? c.employee_id} />
                   <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{c.name}</p><p className="muted truncate text-xs">{c.designation} · {c.branch_name}</p>
                     <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold">{c.type === 'birthday' ? <Cake className="size-3.5 text-rose-500" /> : <Award className="size-3.5 text-violet-500" />}{c.type === 'birthday' ? 'Birthday' : `${ordinal(c.years)} work anniversary`} · {fmtDate(c.date).slice(0, 6)}</p></div>
                   <Badge tone={c.in_days === 0 ? 'warn' : 'neutral'} label={when(c.in_days)} />

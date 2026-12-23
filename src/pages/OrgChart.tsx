@@ -26,7 +26,7 @@ function build(list: EmpOption[]): Node[] {
 function Box({ n, hit, open, toggle, branchCode }: { n: Node; hit: boolean; open: boolean; toggle: () => void; branchCode: string }) {
   return (
     <div className={`w-44 rounded-xl border bg-white p-3 text-center shadow-sm dark:bg-slate-900 ${hit ? 'border-emerald-500 ring-2 ring-emerald-500/30' : 'border-slate-200 dark:border-slate-700'}`}>
-      <div className="flex justify-center"><Avatar name={n.e.name} /></div>
+      <div className="flex justify-center"><Avatar name={n.e.name} empId={n.e.id} /></div>
       <p className="mt-1.5 truncate text-sm font-bold text-slate-900 dark:text-white" title={n.e.name}>{n.e.name}</p>
       <p className="truncate text-xs font-semibold text-emerald-700 dark:text-emerald-400" title={n.e.designation ?? ''}>{n.e.designation ?? '—'}</p>
       <p className="muted truncate text-[11px]">{n.e.department ?? 'No department'} · {branchCode}</p>
@@ -78,7 +78,7 @@ export function OrgChart() {
             <div key={name} className="rounded-xl border border-slate-200 dark:border-slate-800">
               <p className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 text-sm font-bold dark:border-slate-800">{name}<span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">{list.length}</span></p>
               <ul className="divide-y divide-slate-100 dark:divide-slate-800">{list.map((e) => (
-                <li key={e.id} className={`flex items-center gap-3 px-4 py-2 ${hit(e) ? 'bg-emerald-50 dark:bg-emerald-500/10' : ''}`}><Avatar name={e.name} size="sm" /><div className="min-w-0"><p className="truncate text-sm font-semibold">{e.name}</p><p className="muted truncate text-xs">{e.designation ?? '—'} · {code(e.branch_id)}</p></div></li>
+                <li key={e.id} className={`flex items-center gap-3 px-4 py-2 ${hit(e) ? 'bg-emerald-50 dark:bg-emerald-500/10' : ''}`}><Avatar name={e.name} empId={e.id} size="sm" /><div className="min-w-0"><p className="truncate text-sm font-semibold">{e.name}</p><p className="muted truncate text-xs">{e.designation ?? '—'} · {code(e.branch_id)}</p></div></li>
               ))}</ul>
             </div>
           ))}</div>

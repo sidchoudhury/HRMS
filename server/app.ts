@@ -7,6 +7,7 @@ import { TEST_CLOCK, setTestClock } from './clock.ts';
 import { authRouter, requireAuth } from './auth.ts';
 import { engineRouter } from './engine.ts';
 import { api } from './routes.ts';
+import { photoRouter } from './photos.ts';
 import { erpRouter } from './erp.ts';
 
 export function createApiApp(): express.Express {
@@ -34,7 +35,7 @@ export function createApiApp(): express.Express {
   app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'indo-hrms', time: new Date().toISOString() }));
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/integrations/erp', erpRouter);
-  app.use('/api/v1', requireAuth, api, engineRouter);
+  app.use('/api/v1', requireAuth, photoRouter, api, engineRouter);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'API route not found')));
 
   // API error handler — JSON only, never leaks stack traces

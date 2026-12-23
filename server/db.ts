@@ -140,6 +140,27 @@ const MIGRATIONS: { version: number; name: string; up: string }[] = [
   { version: 3, name: 'idempotent ERP posting outbox for payroll journals', up: `
     CREATE TABLE erp_postings (id TEXT PRIMARY KEY, idem_key TEXT NOT NULL UNIQUE, run_id TEXT NOT NULL, journal TEXT NOT NULL, status TEXT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, external_ref TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);` },
+  { version: 4, name: 'profile photographs and attendance selfies (metadata only; bytes are in the private file store)', up: `
+    ALTER TABLE employees ADD COLUMN photo_id TEXT;
+    ALTER TABLE attendance ADD COLUMN in_photo_id TEXT;
+    ALTER TABLE attendance ADD COLUMN out_photo_id TEXT;
+    ALTER TABLE attendance ADD COLUMN in_accuracy REAL;
+    ALTER TABLE attendance ADD COLUMN out_accuracy REAL;
+    ALTER TABLE attendance ADD COLUMN photo_status TEXT;
+    ALTER TABLE attendance ADD COLUMN photo_exception TEXT;
+    CREATE TABLE IF NOT EXISTS photos (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('profile', 'attendance')), employee_id TEXT NOT NULL REFERENCES employees(id),
+      attendance_id TEXT REFERENCES attendance(id), action TEXT CHECK (action IS NULL OR action IN ('punch_in', 'punch_out')),
+      mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+      file_key TEXT NOT NULL, thumb_key TEXT, capture_source TEXT NOT NULL CHECK (capture_source IN ('camera', 'upload')), capture_token TEXT UNIQUE,
+      lat REAL, lng REAL, accuracy REAL, branch_id TEXT, shift_name TEXT, server_at TEXT NOT NULL,
+      verification TEXT NOT NULL DEFAULT 'pending' CHECK (verification IN ('pending', 'verified', 'rejected', 'not_required')),
+      reviewed_by TEXT, reviewed_at TEXT, review_note TEXT, created_by TEXT, created_at TEXT NOT NULL, deleted_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS photos_emp ON photos(employee_id, kind);
+    CREATE UNIQUE INDEX IF NOT EXISTS photos_att_action ON photos(attendance_id, action) WHERE attendance_id IS NOT NULL AND deleted_at IS NULL;
+    CREATE TABLE IF NOT EXISTS capture_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, employee_id TEXT, purpose TEXT NOT NULL, issued_at TEXT NOT NULL, used_at TEXT);
+  ` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 function runMigrations(): void {

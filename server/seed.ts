@@ -1,5 +1,6 @@
 // First-run bootstrap: canonical branch master, default shift, statutory holidays and policy defaults. No sample business data is seeded;
 // the five demo login profiles are created only while demo accounts are enabled.
+import { photoHousekeeping } from './photos.ts';
 import { all, get, run, now, uid, tx, getSetting, setSetting, createBackup } from './db.ts';
 import { seedStatutoryRules } from './statutory.ts';
 import { ist, audit } from './util.ts';
@@ -156,6 +157,7 @@ export function bootstrap(): void {
   ownerHandover();
   // housekeeping
   flagStalePunches();
+  void photoHousekeeping().catch((e) => console.warn('[photos] housekeeping skipped:', (e as Error).message));
   run('DELETE FROM refresh_tokens WHERE expires_at < ?', new Date(Date.now() - 7 * 864e5).toISOString());
   for (const e of all("SELECT id FROM employees WHERE status != 'exited'")) ensureBalances(e.id, ist().year);
 }
