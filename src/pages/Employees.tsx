@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Contact, EyeOff, KeyRound, Network, Pencil, Search, UserPlus, Users, X, Copy } from 'lucide-react';
+import { Camera, Check, Contact, EyeOff, KeyRound, Network, Pencil, Search, UserPlus, Users, X, Copy } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtDateTime, inr, titleCase } from '../lib/format.ts';
 import { ROLES, ROLE_LABEL } from '../../shared/collections.ts';
 import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table } from '../components/ui.tsx';
+import { ProfilePhotoModal } from '../components/Photo.tsx';
 
 const BLANK = { name: '', email: '', phone: '', gender: '', dob: '', doj: '', department: '', designation: '', branch_id: '', manager_id: '', employment_type: 'Full-time', monthly_gross: '', role: 'employee',
   personal_email: '', official_phone: '', bank_name: '', bank_account: '', ifsc: '', pan: '', aadhaar: '', uan: '', esi_no: '', address: '', emergency_contact: '', notice_days: 30 };
@@ -24,6 +25,7 @@ export function Employees() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [form, setForm] = useState<any>(null);
+  const [photoFor, setPhotoFor] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<{ name: string; code: string; email: string; pw: string } | null>(null);
   const rows = useMemo(() => (data ?? []).filter((e) => (!status || e.status === status) && (!q || [e.name, e.code, e.email, e.designation, e.department, e.branch_name].join(' ').toLowerCase().includes(q.toLowerCase()))), [data, q, status]);
@@ -72,7 +74,7 @@ export function Employees() {
           <Table head={['Employee', 'Designation', 'Branch', 'Reporting to', 'Joined', 'Monthly gross', 'Role', 'Status', '']}>
             {rows.map((e) => (
               <tr key={e.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                <td className="td"><div className="flex items-center gap-3"><Avatar name={e.name} /><div><p className="font-bold text-slate-900 dark:text-white">{e.name}</p><p className="muted text-xs">{e.code} · {e.email}</p></div></div></td>
+                <td className="td"><div className="flex items-center gap-3"><Avatar name={e.name} photo={e.photo_id} /><div><p className="font-bold text-slate-900 dark:text-white">{e.name}</p><p className="muted text-xs">{e.code} · {e.email}</p></div></div></td>
                 <td className="td">{e.designation}<p className="muted text-xs">{e.department}</p></td>
                 <td className="td">{e.branch_name}<p className="muted text-xs">{e.branch_code}</p></td>
                 <td className="td">{e.manager_name ?? '—'}</td>
@@ -95,6 +97,13 @@ export function Employees() {
         footer={<><Button variant="secondary" onClick={() => setForm(null)}>Cancel</Button><Button loading={busy} onClick={() => (document.getElementById('emp-form') as HTMLFormElement).requestSubmit()}>{form?.id ? 'Save changes' : 'Create employee'}</Button></>}>
         {form && (
           <form id="emp-form" onSubmit={save} className="space-y-5">
+            {form.id && (
+              <div className="flex items-center gap-4 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                <Avatar name={form.name} photo={form.photo_id} size="lg" />
+                <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Profile photo</p><p className="muted text-xs">Shown in the directory, org chart, attendance and approvals. KYC photos stay in documents.</p></div>
+                <Button size="sm" variant="secondary" icon={Camera} onClick={() => setPhotoFor(form)}>{form.photo_id ? 'Change' : 'Add photo'}</Button>
+              </div>
+            )}
             {self && <p className="rounded-xl bg-amber-50 p-3 text-xs font-medium text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">You are editing your own record: salary, role, bank / KYC identity and reporting line are locked and must be changed by another administrator.</p>}
             <fieldset><legend className="mb-2 text-xs font-extrabold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">Personal</legend>
               <div className="grid gap-4 sm:grid-cols-3">
@@ -146,6 +155,7 @@ export function Employees() {
           </div>
         )}
       </Modal>
+      {photoFor && <ProfilePhotoModal open onClose={() => setPhotoFor(null)} employeeId={photoFor.id} name={photoFor.name} currentPhoto={photoFor.photo_id} onSaved={(id) => { setForm((f: any) => (f && f.id === photoFor.id ? { ...f, photo_id: id } : f)); reload(); }} />}
     </>
   );
 }
@@ -179,7 +189,7 @@ export function EmployeeMapping() {
           <Table head={['Employee', 'Department', 'Branch', 'Reporting manager', 'Shift']}>
             {(data ?? []).filter((e) => e.status !== 'exited').map((e) => (
               <tr key={e.id}>
-                <td className="td"><div className="flex items-center gap-3"><Avatar name={e.name} size="sm" /><div><p className="font-bold text-slate-900 dark:text-white">{e.name}</p><p className="muted text-xs">{e.code} · {e.designation}</p></div></div></td>
+                <td className="td"><div className="flex items-center gap-3"><Avatar name={e.name} photo={e.photo_id} empId={e.id} size="sm" /><div><p className="font-bold text-slate-900 dark:text-white">{e.name}</p><p className="muted text-xs">{e.code} · {e.designation}</p></div></div></td>
                 <td className="td">{e.department ?? '—'}</td>
                 <td className="td">{sel(e, 'branch_id', branches.map((b) => ({ value: b.id, label: `${b.name} (${b.code})` })))}</td>
                 <td className="td">{sel(e, 'manager_id', employees.filter((m) => m.id !== e.id).map((m) => ({ value: m.id, label: `${m.name} (${m.code})` })), 'No manager')}</td>

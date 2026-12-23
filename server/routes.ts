@@ -18,6 +18,7 @@ import { pendingApprovals, insertRecord, getRec } from './engine.ts';
 import { purgeDemoData } from './purge.ts';
 import { listRules, reviewRule, addRuleVersion } from './statutory.ts';
 import { payrollJournal, postPayrollJournal, postingsFor } from './journal.ts';
+import { punchWithPhoto, policyFor } from './photos.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const api = express.Router();
@@ -79,7 +80,7 @@ const EMP_SELECT = `SELECT e.*, b.name AS branch_name, b.code AS branch_code, m.
 
 /** Minimal, non-sensitive directory for pickers (names only) — available to every signed-in user */
 api.get('/employees/options', h((_req, res) => {
-  res.json(all("SELECT e.id, e.code, e.name, e.designation, e.department, e.branch_id, e.manager_id, e.status FROM employees e WHERE e.status != 'exited' ORDER BY e.name"));
+  res.json(all("SELECT e.id, e.code, e.name, e.designation, e.department, e.branch_id, e.manager_id, e.status, e.photo_id FROM employees e WHERE e.status != 'exited' ORDER BY e.name"));
 }));
 api.get('/employees', h((req, res) => {
   need(req.user, 'employees', 'view');
@@ -643,22 +644,22 @@ function todayState(e: Row) {
   // “today” is the current shift: after midnight a night-shift worker still sees (and closes) the shift that began yesterday
   const { shift_date: date, attendance } = currentAttendance(e);
   const shift = shiftFor(e), w = shiftWindow(e, date);
-  return { date, shift_date: date, calendar_date: ist().date, attendance, shift, shift_window: { start: w.start.toISOString(), end: w.end.toISOString(), overnight: w.overnight, timezone: w.tz },
+  return { date, shift_date: date, calendar_date: ist().date, attendance, shift, photo_policy: policyFor(e), shift_window: { start: w.start.toISOString(), end: w.end.toISOString(), overnight: w.overnight, timezone: w.tz },
     rules: getRules(), holiday: holidaySet(e.branch_id).get(date) ?? null,
     leave: recs('leave-requests', "AND employee_id = ? AND status = 'approved'", e.id).find((l) => l.data.from_date <= date && l.data.to_date >= date)?.data ?? null };
 }
 api.get('/attendance/today', h((req, res) => { need(req.user, 'attendance', 'view'); res.json(todayState(selfEmp(req.user))); }));
-api.post('/attendance/punch-in', h((req, res) => {
+api.post('/attendance/punch-in', h(async (req, res) => {
   need(req.user, 'attendance', 'create');
   const e = selfEmp(req.user);
-  const row = punchIn(e, { lat: req.body?.lat, lng: req.body?.lng, source: 'web' });
+  const row = await punchWithPhoto(req.user, e, 'in', req.body, 'web');
   audit(req.user, 'PUNCH_IN', 'attendance', row.id, { date: row.date, status: row.status, late_minutes: row.late_minutes }, { branch: e.branch_id, ip: req.ip });
   res.json(todayState(e));
 }));
-api.post('/attendance/punch-out', h((req, res) => {
+api.post('/attendance/punch-out', h(async (req, res) => {
   need(req.user, 'attendance', 'create');
   const e = selfEmp(req.user);
-  const row = punchOut(e, { lat: req.body?.lat, lng: req.body?.lng });
+  const row = await punchWithPhoto(req.user, e, 'out', req.body, 'web');
   audit(req.user, 'PUNCH_OUT', 'attendance', row.id, { date: row.date, status: row.status, work_minutes: row.work_minutes }, { branch: e.branch_id, ip: req.ip });
   res.json(todayState(e));
 }));
@@ -679,7 +680,7 @@ api.get('/attendance/board', h((req, res) => {
   const { date } = ist();
   const sc = empScopeSql(req.user, 'e', req.query.branch);
   const onLeave = new Set(recs('leave-requests', "AND status = 'approved'").filter((l) => l.data.from_date <= date && l.data.to_date >= date).map((l) => l.employee_id));
-  res.json(all(`SELECT e.id, e.code, e.name, e.designation, b.name AS branch_name, a.punch_in, a.punch_out, a.status, a.late_minutes, a.work_minutes, a.source
+  res.json(all(`SELECT e.id, e.code, e.name, e.designation, e.photo_id, b.name AS branch_name, a.punch_in, a.punch_out, a.status, a.late_minutes, a.work_minutes, a.source
     FROM employees e JOIN branches b ON b.id = e.branch_id LEFT JOIN attendance a ON a.id = COALESCE((SELECT o.id FROM attendance o WHERE o.employee_id = e.id AND o.punch_out IS NULL AND o.status != 'missing_punch' AND o.date >= ? ORDER BY o.punch_in DESC LIMIT 1), (SELECT t.id FROM attendance t WHERE t.employee_id = e.id AND t.date = ?)) WHERE ${sc.sql} AND e.status != 'exited' ORDER BY e.name`, addDays(date, -1), date, ...sc.params)
     .map((r) => ({ ...r, state: r.punch_in ? r.status : onLeave.has(r.id) ? 'on_leave' : 'not_in' })));
 }));
@@ -693,11 +694,11 @@ function kioskEmployee(u: SessionUser, code: unknown): Row {
 api.get('/attendance/kiosk/lookup', h((req, res) => {
   const e = kioskEmployee(req.user, req.query.code);
   const b = get('SELECT name FROM branches WHERE id = ?', e.branch_id);
-  res.json({ employee: { id: e.id, code: e.code, name: e.name, designation: e.designation, branch_name: b?.name }, ...todayState(e) });
+  res.json({ employee: { id: e.id, code: e.code, name: e.name, designation: e.designation, branch_name: b?.name, photo_id: e.photo_id }, ...todayState(e) });
 }));
-api.post('/attendance/kiosk', h((req, res) => {
+api.post('/attendance/kiosk', h(async (req, res) => {
   const e = kioskEmployee(req.user, req.body?.code);
-  const row = req.body?.action === 'out' ? punchOut(e, {}) : punchIn(e, { source: 'kiosk' });
+  const row = await punchWithPhoto(req.user, e, req.body?.action === 'out' ? 'out' : 'in', { photo: req.body?.photo, photo_exception: req.body?.photo_exception }, 'kiosk');
   if (req.body?.action === 'out') run("UPDATE attendance SET note = COALESCE(note, '') || ' Kiosk punch-out' WHERE id = ?", row.id);
   audit(req.user, req.body?.action === 'out' ? 'KIOSK_PUNCH_OUT' : 'KIOSK_PUNCH_IN', 'attendance', row.id, { employee: e.code, date: row.date, status: row.status }, { branch: e.branch_id, ip: req.ip });
   res.json({ employee: { id: e.id, code: e.code, name: e.name, designation: e.designation }, ...todayState(e) });

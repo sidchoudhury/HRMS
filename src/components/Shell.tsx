@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Smartphone, Bell, Building2, ChevronsLeft, ChevronsRight, KeyRound, LogOut, Menu, Moon, Search, Sun, X, CheckCheck } from 'lucide-react';
+import { Smartphone, Bell, Building2, ChevronsLeft, ChevronsRight, KeyRound, LogOut, Camera, Menu, Moon, Search, Sun, X, CheckCheck } from 'lucide-react';
 import { buildNav } from '../nav.ts';
 import type { NavItem } from '../nav.ts';
 import { ROLE_LABEL } from '../../shared/collections.ts';
@@ -9,6 +9,7 @@ import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { api } from '../lib/api.ts';
 import { fmtDateTime } from '../lib/format.ts';
 import { Avatar, Button, Field, Modal } from './ui.tsx';
+import { ProfilePhotoModal } from './Photo.tsx';
 
 export const Logo = ({ compact }: { compact?: boolean }) => (
   <div className="flex items-center gap-2.5">
@@ -100,7 +101,7 @@ export function ChangePassword({ open, onClose }: { open: boolean; onClose: () =
 
 export function EnterpriseHeader({ onMenu }: { onMenu: () => void }) {
   const { user, logout, isGlobal, can } = useAuth();
-  const { branches, branch, setBranch, dark, toggleDark, branchName } = useApp();
+  const { branches, branch, setBranch, dark, toggleDark, branchName, employees } = useApp();
   const nav = useNavigate();
   const loc = useLocation();
   const [q, setQ] = useState('');
@@ -109,6 +110,8 @@ export function EnterpriseHeader({ onMenu }: { onMenu: () => void }) {
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState(false);
   const [pw, setPw] = useState(false);
+  const [photo, setPhoto] = useState(false);
+  const myPhoto = employees.find((e) => e.id === user?.employee_id)?.photo_id ?? null;
   const notif = useApi<{ items: any[]; unread: number }>('/notifications', undefined, [loc.pathname]);
   const box = useRef<HTMLDivElement>(null);
 
@@ -162,13 +165,14 @@ export function EnterpriseHeader({ onMenu }: { onMenu: () => void }) {
         </button>
         <div className="relative">
           <button onClick={() => setMenu(!menu)} className="flex items-center gap-2 rounded-full py-1 pr-2 pl-1 hover:bg-slate-100 dark:hover:bg-slate-800" aria-haspopup="menu" aria-expanded={menu}>
-            <Avatar name={user?.name} />
+            <Avatar name={user?.name} empId={user?.employee_id} />
             <span className="hidden text-left leading-tight md:block"><span className="block max-w-36 truncate text-xs font-bold text-slate-900 dark:text-white">{user?.name}</span><span className="muted block text-[10px] font-semibold">{ROLE_LABEL[user!.role]}</span></span>
           </button>
           {menu && (
             <div role="menu" className="card absolute top-12 right-0 z-50 w-60 p-1.5 shadow-xl">
               <div className="border-b border-slate-100 px-3 py-2 dark:border-slate-800"><p className="truncate text-sm font-bold">{user?.name}</p><p className="muted truncate text-xs">{user?.email}</p><p className="muted text-[11px]">{user?.code} · {user?.designation}</p></div>
               <button role="menuitem" onClick={() => { setMenu(false); nav('/m'); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"><Smartphone className="size-4" />Mobile app</button>
+              {user?.employee_id && <button role="menuitem" onClick={() => { setMenu(false); setPhoto(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"><Camera className="size-4" />Profile photo</button>}
               <button role="menuitem" onClick={() => { setMenu(false); setPw(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"><KeyRound className="size-4" />Change password</button>
               <button role="menuitem" onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"><LogOut className="size-4" />Sign out</button>
             </div>
@@ -198,6 +202,7 @@ export function EnterpriseHeader({ onMenu }: { onMenu: () => void }) {
         )}
       </AnimatePresence>
       <ChangePassword open={pw} onClose={() => setPw(false)} />
+      {user?.employee_id && <ProfilePhotoModal open={photo} onClose={() => setPhoto(false)} employeeId={user.employee_id} name={user.name} currentPhoto={myPhoto} />}
     </header>
   );
 }

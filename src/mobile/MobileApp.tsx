@@ -3,13 +3,14 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Bell, CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, CircleUser, ClipboardCheck, ClipboardList, DoorOpen, FileText, Home, IndianRupee,
+  Bell, Camera, CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, CircleUser, ClipboardCheck, ClipboardList, DoorOpen, FileText, Home, IndianRupee,
   KeyRound, LifeBuoy, ListChecks, LogOut, MapPin, Megaphone, Monitor, Moon, PartyPopper, Plane, Plus, Receipt, Send, Smartphone, Sun, UserCheck, Wallet, History,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { COLLECTION_MAP } from '../../shared/collections.ts';
 import type { CollectionDef, TransitionDef } from '../../shared/collections.ts';
 import { api } from '../lib/api.ts';
+import { ProfilePhotoModal } from '../components/Photo.tsx';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtDateTime, fmtMonth, fmtTime, hours, inr, titleCase, todayIST, monthEnd } from '../lib/format.ts';
 import { Avatar, Badge, Button, Empty, ErrorBox, Field, Modal, Spinner } from '../components/ui.tsx';
@@ -107,7 +108,7 @@ function HomeScreen() {
   const PEND: Record<string, [string, string]> = { leave: ['Leave awaiting approval', 'leave-requests'], expenses: ['Expense claims in process', 'expenses'], gate_passes: ['Active gate passes', 'gate-passes'], tickets: ['Open tickets', 'tickets'], tasks: ['Open tasks', 'tasks'] };
   return (
     <>
-      <div className="flex items-center gap-3 px-1"><Avatar name={user!.name} size="lg" /><div className="min-w-0"><p className="muted text-xs font-semibold">{hello}</p><p className="truncate text-lg leading-tight font-extrabold text-slate-900 dark:text-white">{user!.name}</p></div></div>
+      <div className="flex items-center gap-3 px-1"><Avatar name={user!.name} empId={user!.employee_id} size="lg" /><div className="min-w-0"><p className="muted text-xs font-semibold">{hello}</p><p className="truncate text-lg leading-tight font-extrabold text-slate-900 dark:text-white">{user!.name}</p></div></div>
       {user!.employee_id && can('attendance', 'create') && <PunchCard onChange={reload} />}
       {loading && !data ? <Spinner /> : error ? <ErrorBox message={error} /> : (
         <>
@@ -472,11 +473,15 @@ function More() {
   const [pw, setPw] = useState(false);
   const prof = useApi<any>(user!.employee_id ? `/employees/${user!.employee_id}` : null);
   const p = prof.data;
+  const [photo, setPhoto] = useState(false);
+  const { employees } = useApp();
+  const myPhoto = employees.find((e) => e.id === user!.employee_id)?.photo_id ?? null;
   const standalone = typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches;
   return (
     <>
+      {user!.employee_id && <ProfilePhotoModal open={photo} onClose={() => setPhoto(false)} employeeId={user!.employee_id} name={user!.name} currentPhoto={myPhoto} />}
       <div className="card p-4">
-        <div className="flex items-center gap-3"><Avatar name={user!.name} size="lg" /><div className="min-w-0"><p className="truncate text-base font-extrabold text-slate-900 dark:text-white">{user!.name}</p><p className="muted truncate text-xs">{user!.designation ?? titleCase(user!.role)}{user!.code ? ` · ${user!.code}` : ''}</p><p className="muted truncate text-xs">{user!.email}</p></div></div>
+        <div className="flex items-center gap-3"><button type="button" aria-label="Change profile photo" onClick={() => setPhoto(true)} disabled={!user!.employee_id} className="relative shrink-0"><Avatar name={user!.name} empId={user!.employee_id} size="lg" />{user!.employee_id && <span className="absolute -right-0.5 -bottom-0.5 rounded-full bg-emerald-600 p-1 text-white"><Camera className="size-3" /></span>}</button><div className="min-w-0"><p className="truncate text-base font-extrabold text-slate-900 dark:text-white">{user!.name}</p><p className="muted truncate text-xs">{user!.designation ?? titleCase(user!.role)}{user!.code ? ` · ${user!.code}` : ''}</p><p className="muted truncate text-xs">{user!.email}</p></div></div>
         {p && (
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
             {[['Department', p.department], ['Branch', p.branch_name], ['Reporting to', p.manager_name], ['Date of joining', fmtDate(p.doj)], ['Official mobile', p.official_phone], ['Personal mobile', p.phone]].map(([k, v]) => <div key={k}><dt className="muted font-semibold">{k}</dt><dd className="truncate text-sm font-semibold text-slate-900 dark:text-white">{v || '—'}</dd></div>)}

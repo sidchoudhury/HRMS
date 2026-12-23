@@ -59,6 +59,7 @@ async function ensureSchema(): Promise<void> {
     create table if not exists hrms_db (id int primary key, ver bigint not null, data bytea not null, updated_at timestamptz not null default now());
     create table if not exists hrms_meta (k text primary key, v text not null);
     create table if not exists hrms_backup (name text primary key, at timestamptz not null default now(), size int not null, data bytea not null);
+    create table if not exists hrms_files (key text primary key, mime text not null, size int not null, data bytea not null, created_at timestamptz not null default now());
   `);
   if (!process.env.JWT_SECRET) {   // one signing secret for every function instance, kept in the database (as the ERP does)
     await db().query('insert into hrms_meta(k,v) values($1,$2) on conflict(k) do nothing', ['jwt_secret', crypto.randomBytes(48).toString('hex')]);
@@ -72,6 +73,14 @@ async function loadModules(): Promise<Mods> {
   const { createApiApp } = await import('./app.ts');
   const erp = await import('./erp.ts');
   const { bootstrap } = await import('./seed.ts');
+  const { setFileStore } = await import('./files.ts');
+  // photographs live in their own Postgres table, outside the SQLite snapshot (see server/files.ts)
+  setFileStore({
+    name: 'postgres',
+    async put(key, buf, mime) { await db().query('insert into hrms_files(key, mime, size, data) values($1,$2,$3,$4) on conflict(key) do update set mime = excluded.mime, size = excluded.size, data = excluded.data', [key, mime, buf.length, buf]); },
+    async get(key) { const r = await db().query('select mime, data from hrms_files where key = $1', [key]); return r.rows[0] ? { buf: r.rows[0].data, mime: r.rows[0].mime } : null; },
+    async del(key) { await db().query('delete from hrms_files where key = $1', [key]); },
+  });
   erp.setErpDbSource(readErpMasters);
   return (mods = { dbm, app: createApiApp() as unknown as Mods['app'], erp, bootstrap });
 }

@@ -40,7 +40,7 @@ function Board({ refresh, onChanged }: { refresh: number; onChanged: () => void 
                   <div className="mb-1.5 flex items-start justify-between gap-2"><p className="text-sm leading-snug font-semibold">{t.data.title}</p><Badge tone={PRIO[t.data.priority]} label={t.data.priority} /></div>
                   {t.refs.project_id && <p className="muted mb-1.5 text-xs">{t.refs.project_id}</p>}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-1.5"><Avatar name={t.employee_name} size="sm" /><span className="muted truncate text-xs">{t.employee_name}</span></span>
+                    <span className="flex min-w-0 items-center gap-1.5"><Avatar name={t.employee_name} empId={t.employee_id} size="sm" /><span className="muted truncate text-xs">{t.employee_name}</span></span>
                     {t.data.due_date && <span className={`flex shrink-0 items-center gap-1 text-[11px] font-semibold ${t.data.due_date < today && key !== 'done' ? 'text-rose-600' : 'muted'}`}><CalendarDays className="size-3" />{fmtDate(t.data.due_date)}</span>}
                   </div>
                   <select aria-label="Move task" className="mt-2 w-full rounded-lg border border-slate-200 bg-transparent px-2 py-1 text-xs md:hidden dark:border-slate-600" value={t.status ?? ''} disabled={!t._actions.length} onChange={(e) => move(t.id, e.target.value)}>

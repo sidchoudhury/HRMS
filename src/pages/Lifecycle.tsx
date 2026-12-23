@@ -158,7 +158,7 @@ export function Onboarding() {
             <Table head={['Employee', 'Joined', 'Progress', 'Joining form', 'Mandatory KYC', 'Policies', 'BGV', 'Target date', 'Status', '']}>
               {rows.map((r) => (
                 <tr key={r.employee.id} onClick={() => { setSel(r.employee.id); setTab('overview'); }} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="td"><div className="flex items-center gap-3"><Avatar name={r.employee.name} size="sm" /><div><p className="font-bold text-slate-900 dark:text-white">{r.employee.name}</p><p className="muted text-xs">{r.employee.code} · {r.employee.branch_name}</p></div></div></td>
+                  <td className="td"><div className="flex items-center gap-3"><Avatar name={r.employee.name} empId={r.employee.id} size="sm" /><div><p className="font-bold text-slate-900 dark:text-white">{r.employee.name}</p><p className="muted text-xs">{r.employee.code} · {r.employee.branch_name}</p></div></div></td>
                   <td className="td whitespace-nowrap">{fmtDate(r.employee.doj)}</td>
                   <td className="td w-32"><div className="mb-1 text-xs font-semibold">{r.progress}%</div><Bar value={r.progress} max={100} /></td>
                   <td className="td"><Badge status={r.form_submitted ? 'verified' : 'pending'} label={r.form_submitted ? 'Submitted' : 'Pending'} /></td>
@@ -208,7 +208,7 @@ export function Onboarding() {
         <div className="space-y-4">
           <Card className="p-5">
             <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-              <div className="flex items-center gap-3"><Avatar name={d.employee.name} size="lg" /><div><p className="text-lg font-extrabold">{d.employee.name}</p><p className="muted text-sm">{d.employee.designation} · {d.employee.branch_name}</p></div></div>
+              <div className="flex items-center gap-3"><Avatar name={d.employee.name} empId={d.employee.id} size="lg" /><div><p className="text-lg font-extrabold">{d.employee.name}</p><p className="muted text-sm">{d.employee.designation} · {d.employee.branch_name}</p></div></div>
               <Info label="Onboarding" value={<Badge status={d.onboarding_status} />} />
               <Info label="Target completion" value={<>{fmtDate(d.target_date)} {d.overdue && <Badge tone="bad" label="Overdue" />}</>} />
               <Info label="Buddy" value={d.buddy?.name ?? '—'} />
@@ -373,7 +373,7 @@ export function Provisioning() {
           <Table head={['Employee', 'Branch', 'Provisioned', 'Acknowledged', 'Probation ends', 'Probation', '']}>
             {[...list.data].sort((a, b) => Number(a.probation_status === 'confirmed') - Number(b.probation_status === 'confirmed')).map((r) => (
               <tr key={r.employee.id} onClick={() => setSel(r.employee.id)} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                <td className="td"><div className="flex items-center gap-3"><Avatar name={r.employee.name} size="sm" /><div><p className="font-bold text-slate-900 dark:text-white">{r.employee.name}</p><p className="muted text-xs">{r.employee.code} · {r.employee.designation}</p></div></div></td>
+                <td className="td"><div className="flex items-center gap-3"><Avatar name={r.employee.name} empId={r.employee.id} size="sm" /><div><p className="font-bold text-slate-900 dark:text-white">{r.employee.name}</p><p className="muted text-xs">{r.employee.code} · {r.employee.designation}</p></div></div></td>
                 <td className="td">{r.employee.branch_name}</td>
                 <td className="td w-36"><div className="mb-1 text-xs font-semibold">{r.provisioned}/{r.provisioning_total} issued</div><Bar value={r.provisioned} max={r.provisioning_total} /></td>
                 <td className="td">{r.acknowledged_at ? <Badge status="acknowledged" /> : <Badge status="pending" />}</td>

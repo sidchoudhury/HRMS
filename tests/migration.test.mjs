@@ -25,13 +25,16 @@ test('previous-version database upgrades with a backup, keeps every row and tota
   let db = new DatabaseSync(file);
   db.exec(`DROP TABLE schema_migrations; DROP INDEX IF EXISTS attendance_open; DROP TABLE statutory_rules; DROP TABLE erp_postings;
     ALTER TABLE attendance DROP COLUMN shift_start; ALTER TABLE attendance DROP COLUMN shift_end;
-    ALTER TABLE attendance DROP COLUMN overtime_minutes; ALTER TABLE attendance DROP COLUMN early_leave_minutes; ALTER TABLE branches DROP COLUMN timezone;`);
+    ALTER TABLE attendance DROP COLUMN overtime_minutes; ALTER TABLE attendance DROP COLUMN early_leave_minutes; ALTER TABLE branches DROP COLUMN timezone;
+    DROP TABLE photos; DROP TABLE capture_tokens; ALTER TABLE employees DROP COLUMN photo_id;
+    ALTER TABLE attendance DROP COLUMN in_photo_id; ALTER TABLE attendance DROP COLUMN out_photo_id; ALTER TABLE attendance DROP COLUMN in_accuracy;
+    ALTER TABLE attendance DROP COLUMN out_accuracy; ALTER TABLE attendance DROP COLUMN photo_status; ALTER TABLE attendance DROP COLUMN photo_exception;`);
   const before = counts(db), totals = money(db);
   db.close();
 
   await srv.restart();
   db = new DatabaseSync(file, { readOnly: true });
-  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3]);
+  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3, 4]);
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('attendance') WHERE name = 'shift_start'").get());
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('branches') WHERE name = 'timezone'").get());
   assert.equal(db.prepare("SELECT count(*) c FROM statutory_rules WHERE status = 'unreviewed'").get().c, 5, 'statutory rules seeded as unreviewed');

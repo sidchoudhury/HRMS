@@ -8,7 +8,7 @@ import type { Action, Role } from '../../shared/collections.ts';
 
 export interface User { id: string; email: string; role: Role; employee_id: string | null; name: string; code: string | null; branch_id: string | null; designation: string | null; must_change: boolean }
 export interface Branch { id: string; code: string; name: string; city: string; state: string; address: string; lat: number; lng: number; geofence_m: number }
-export interface EmpOption { id: string; code: string; name: string; designation: string | null; department: string | null; branch_id: string; manager_id: string | null; status: string }
+export interface EmpOption { id: string; code: string; name: string; designation: string | null; department: string | null; branch_id: string; manager_id: string | null; status: string; photo_id?: string | null }
 type Perms = Record<string, Action[]>;
 
 interface AuthCtx {
