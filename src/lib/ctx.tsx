@@ -69,10 +69,16 @@ export function Providers({ children }: { children: ReactNode }) {
     setBranches(meta.branches); setCompany(meta.company); setBanks(meta.banks ?? []); setPermissions(meta.permissions); setToday(meta.today); setEmployees(emps);
   }, []);
 
+  // The session is restored ONCE, when the app starts. `nav` is a new function after every page change, so it is read through
+  // a ref: with it in the dependency list this effect ran again on every navigation and rotated the refresh token each time.
+  const navRef = useRef(nav); navRef.current = nav;
+  const restored = useRef(false);
+  useEffect(() => { onSessionExpired(() => { applySession(null); navRef.current('/login', { replace: true }); }); }, [applySession]);
   useEffect(() => {
-    onSessionExpired(() => { applySession(null); nav('/login', { replace: true }); });
+    if (restored.current) return;
+    restored.current = true;
     refreshSession().then((s) => { if (s) applySession(s); }).finally(() => setReady(true));
-  }, [applySession, nav]);
+  }, [applySession]);
   useEffect(() => { if (user) reloadMeta().catch(() => {}); }, [user?.id, reloadMeta]); // eslint-disable-line
 
   const login = useCallback(async (identifier: string, password: string, remember: boolean) => {

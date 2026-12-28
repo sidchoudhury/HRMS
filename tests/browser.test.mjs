@@ -77,3 +77,38 @@ test('desktop: an empty pick-list explains itself and the missing entry can be a
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('desktop: the session is restored once at start-up; login, moving between pages and reloading Performance keep the login', { skip: !pw && 'playwright not installed' }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+  const page = await ctx.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  let refreshes = 0; const expired = [];
+  page.on('request', (r) => { if (r.url().endsWith('/api/v1/auth/refresh')) refreshes++; });
+  page.on('response', (r) => { if (r.status() === 401 && !r.url().includes('/auth/')) expired.push(r.url()); });
+  await signIn(page, 'hr@zkcindia.com', 'HR@123');
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  assert.equal(refreshes, 1, 'one restore attempt when the app starts, none more for signing in and landing on the home page');
+  // moving between pages inside the app is not a start-up: the session is not restored (and its token not rotated) again
+  refreshes = 0;
+  for (const name of ['Performance & OKRs', 'Dashboard', 'Performance & OKRs']) { await page.getByRole('link', { name }).first().click(); await page.waitForTimeout(1500); }
+  assert.equal(new URL(page.url()).pathname, '/performance');
+  assert.equal(refreshes, 0, 'no session restore while moving between pages');
+  // a reload is a new start-up: restored exactly once, still on Performance, still signed in
+  for (let i = 0; i < 3; i++) {
+    refreshes = 0;
+    await page.reload(); await page.waitForTimeout(1500);
+    assert.equal(new URL(page.url()).pathname, '/performance', 'reload ' + (i + 1) + ' stays on Performance, not the login page');
+    await page.getByRole('heading', { name: /performance/i }).first().waitFor({ timeout: 10000 });
+    assert.equal(refreshes, 1, 'reload ' + (i + 1) + ': the session is restored exactly once');
+  }
+  // a deep link to a tab of Performance, opened afresh, also survives
+  refreshes = 0;
+  await page.goto(srv.base + '/performance?tab=cycles'); await page.waitForTimeout(1500);
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, '/performance?tab=cycles'); assert.equal(refreshes, 1);
+  assert.deepEqual(expired, [], 'no request was answered "session expired"');
+  // after logout a reload stays signed out
+  await ctx.clearCookies(); await page.reload(); await page.waitForURL((u) => u.pathname.startsWith('/login'), { timeout: 15000 });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
