@@ -35,7 +35,7 @@ export default function Login() {
   const go = (v: View) => { setView(v); setError(''); setNotice(''); };
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Request failed'); } finally { setBusy(false); } };
 
-  const submit = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const home = await login(f.identifier.trim(), f.password, f.remember); nav(preferMobile() || String(loc.state?.from ?? '').startsWith('/m') ? '/m' : home, { replace: true }); }); };
+  const submit = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const home = await login(f.identifier.trim(), f.password, f.remember); const from = String(loc.state?.from ?? ''); nav(preferMobile() || from.startsWith('/m') ? '/m' : from && from !== '/' && from !== '/login' ? from : home, { replace: true }); }); };
   const signup = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const r = await api.post('/auth/signup', su); setNotice(r.message); toast('Sign-up request submitted.'); }); };
   const forgot = (e: React.FormEvent) => { e.preventDefault(); run(async () => { const r = await api.post('/auth/forgot', { identifier: fp }); setNotice(r.message); }); };
   const reset = (e: React.FormEvent) => { e.preventDefault(); run(async () => { await api.post('/auth/reset', { token: resetToken, password: np }); toast('Password updated. Please sign in.'); nav('/login', { replace: true }); go('login'); }).catch(fail); };

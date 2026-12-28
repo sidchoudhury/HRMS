@@ -7,6 +7,7 @@ import { all, get, run, now, uid, tx } from './db.ts';
 import type { Row } from './db.ts';
 import { HttpError, bad, forbid, notFound, can, need, isGlobal, empRow, audit, ist, isDate, isMonth, isTime, addDays, notifyApprovers, notifyEmployee, SELF_APPROVAL, str } from './util.ts';
 import type { SessionUser, Req, Handler } from './util.ts';
+import { canSeeEmployee } from './privacy.ts';
 import { prepareLeave, deductLeave, restoreLeave, validatePayment, recs } from './domain.ts';
 import { applyCorrection, correctionInstants } from './attendance.ts';
 
@@ -72,6 +73,8 @@ const hasApproval = (def: CollectionDef) => !!def.transitions?.some((t) => t.noS
 function canSee(u: SessionUser, def: CollectionDef, r: Rec): boolean {
   if (!can(u, def.module, 'view')) return false;
   if (isMine(u, r)) return true;
+  // records about a restricted / owner-private employee are invisible to users who cannot see that employee
+  if (r.employee_id && !canSeeEmployee(u, r.employee_id)) return false;
   if (isGlobal(u)) {
     // grievances stay confidential between the employee, HR and the Super Administrator
     return !(def.name === 'tickets' && r.data.category === 'Grievance' && u.role === 'finance');
@@ -347,7 +350,7 @@ for (const def of COLLECTIONS) {
       if (def.owner === 'required' && !employeeId) bad(`${def.ownerLabel ?? 'Employee'} is required.`);
       if (employeeId) {
         emp = empRow(employeeId);
-        if (!emp) bad('Employee not found.');
+        if (!emp || (emp.id !== u.employee_id && !canSeeEmployee(u, emp.id))) bad('Employee not found.');
         if (u.role === 'manager' && !def.anyOwner && emp!.branch_id !== u.branch_id) forbid('This employee is outside your authorised branch.');
         if (emp!.status === 'exited' && def.name !== 'hr-letters') bad('This employee has exited the organisation.');
       }
@@ -369,7 +372,7 @@ for (const def of COLLECTIONS) {
       audit(u, 'CREATE', def.name, saved.id, loggable, { branch: branchId, ip: req.ip });
       if (hasApproval(def)) {
         const first = def.transitions!.find((t) => t.noSelf && t.from.includes(def.initial!));
-        notifyApprovers(def.module, branchId, u.id, `${def.singular} awaiting approval`, `${emp?.name ?? u.name} · ${def.singular}`, link, first?.roles);
+        notifyApprovers(def.module, branchId, u.id, `${def.singular} awaiting approval`, `${emp?.name ?? u.name} · ${def.singular}`, link, first?.roles, employeeId);
       } else if (employeeId && employeeId !== u.employee_id) notifyEmployee(employeeId, `New ${def.singular.toLowerCase()}`, `${u.name} added a ${def.singular.toLowerCase()} for you.`, link);
       return saved;
     });
@@ -453,7 +456,7 @@ for (const def of COLLECTIONS) {
       audit(u, `TRANSITION_${t!.key.toUpperCase()}`, def.name, rec.id, { from, to: t!.to, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v != null)) }, { branch: rec.branch_id, ip: req.ip });
       const subject = rec.employee_id ?? emp?.id ?? null;
       if (subject && subject !== u.employee_id) notifyEmployee(subject, `${def.singular}: ${t!.to.replace(/_/g, ' ')}`, `${u.name} — ${t!.label}`, link);
-      if (isOwner(u, rec) && ['return', 'submit'].includes(t!.key)) notifyApprovers(def.module, rec.branch_id, u.id, `${def.singular}: ${t!.to}`, `${u.name} — ${t!.label}`, link);
+      if (isOwner(u, rec) && ['return', 'submit'].includes(t!.key)) notifyApprovers(def.module, rec.branch_id, u.id, `${def.singular}: ${t!.to}`, `${u.name} — ${t!.label}`, link, undefined, rec.employee_id);
       return rec;
     });
     res.json(serializer(u, def)(getRec(def.name, out.id)!));

@@ -124,7 +124,8 @@ export function openDb(): void {
 // ───────── Versioned migrations ─────────
 // Each migration runs once, in order, inside a transaction, and is recorded in schema_migrations.
 // A database that already holds employees is copied with VACUUM INTO before the first pending migration runs.
-const MIGRATIONS: { version: number; name: string; up: string }[] = [
+/** `down` reverses a migration on a disposable copy (see scripts/migration-dryrun.ts); production never runs it automatically. */
+export const MIGRATIONS: { version: number; name: string; up: string; down?: string }[] = [
   { version: 1, name: 'overnight shifts: scheduled shift window, overtime, early leave; branch time zone', up: `
     ALTER TABLE attendance ADD COLUMN shift_start TEXT;
     ALTER TABLE attendance ADD COLUMN shift_end TEXT;
@@ -160,6 +161,38 @@ const MIGRATIONS: { version: number; name: string; up: string }[] = [
     CREATE INDEX IF NOT EXISTS photos_emp ON photos(employee_id, kind);
     CREATE UNIQUE INDEX IF NOT EXISTS photos_att_action ON photos(attendance_id, action) WHERE attendance_id IS NOT NULL AND deleted_at IS NULL;
     CREATE TABLE IF NOT EXISTS capture_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, employee_id TEXT, purpose TEXT NOT NULL, issued_at TEXT NOT NULL, used_at TEXT);
+  ` },
+  { version: 5, name: 'owner identity, business roles, employee privacy levels, individual access grants and access history (additive; every employee starts at Level 1)', up: `
+    ALTER TABLE employees ADD COLUMN privacy_level INTEGER NOT NULL DEFAULT 1 CHECK (privacy_level BETWEEN 1 AND 4);
+    ALTER TABLE employees ADD COLUMN app_access TEXT;
+    CREATE INDEX IF NOT EXISTS employees_privacy ON employees(privacy_level) WHERE privacy_level > 1;
+    CREATE TABLE IF NOT EXISTS user_roles (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), role TEXT NOT NULL,
+      granted_by TEXT, granted_at TEXT NOT NULL, revoked_by TEXT, revoked_at TEXT, note TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS user_roles_active ON user_roles(user_id, role) WHERE revoked_at IS NULL;
+    CREATE TABLE IF NOT EXISTS employee_access_grants (
+      id TEXT PRIMARY KEY, employee_id TEXT NOT NULL REFERENCES employees(id), user_id TEXT NOT NULL REFERENCES users(id),
+      scope TEXT NOT NULL CHECK (scope IN ('profile', 'salary', 'attendance', 'documents')), reason TEXT NOT NULL,
+      granted_by TEXT NOT NULL, granted_at TEXT NOT NULL, expires_at TEXT, revoked_by TEXT, revoked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS grants_user ON employee_access_grants(user_id) WHERE revoked_at IS NULL;
+    CREATE TABLE IF NOT EXISTS privacy_changes (
+      id TEXT PRIMARY KEY, employee_id TEXT NOT NULL REFERENCES employees(id), from_level INTEGER NOT NULL, to_level INTEGER NOT NULL,
+      reason TEXT NOT NULL, impact TEXT NOT NULL, changed_by TEXT NOT NULL, changed_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS owner_stepups (user_id TEXT PRIMARY KEY, verified_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sensitive_access_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT, employee_id TEXT, action TEXT NOT NULL, outcome TEXT NOT NULL, ip TEXT
+    );
+    CREATE INDEX IF NOT EXISTS sal_emp ON sensitive_access_log(employee_id, at);
+  `, down: `
+    DROP TABLE IF EXISTS sensitive_access_log; DROP TABLE IF EXISTS owner_stepups; DROP TABLE IF EXISTS privacy_changes;
+    DROP TABLE IF EXISTS employee_access_grants; DROP TABLE IF EXISTS user_roles;
+    DROP INDEX IF EXISTS employees_privacy;
+    ALTER TABLE employees DROP COLUMN app_access;
+    ALTER TABLE employees DROP COLUMN privacy_level;
+    DELETE FROM schema_migrations WHERE version = 5;
   ` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

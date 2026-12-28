@@ -27,6 +27,7 @@ import { files } from './files.ts';
 import { punchIn, punchOut } from './attendance.ts';
 import { shiftFor } from './domain.ts';
 import { clockNow } from './clock.ts';
+import { canSeeEmployee } from './privacy.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 
@@ -135,7 +136,7 @@ export async function punchWithPhoto(u: SessionUser, emp: Row, dir: 'in' | 'out'
         status = 'exception';
         const note = `${dir === 'in' ? 'Punch-in' : 'Punch-out'} without selfie: ${exception}`;
         run('UPDATE attendance SET photo_exception = ? WHERE id = ?', cur.photo_exception ? `${cur.photo_exception}; ${note}` : note, row.id);
-        notifyApprovers('attendance', emp.branch_id, u.id, 'Attendance selfie exception', `${emp.name} (${emp.code}) · ${note}`, '/attendance?tab=selfies');
+        notifyApprovers('attendance', emp.branch_id, u.id, 'Attendance selfie exception', `${emp.name} (${emp.code}) · ${note}`, '/attendance?tab=selfies', undefined, emp.id);
       }
       run('UPDATE attendance SET photo_status = ? WHERE id = ?', status, row.id);
       return get('SELECT * FROM attendance WHERE id = ?', row.id)!;
@@ -145,7 +146,7 @@ export async function punchWithPhoto(u: SessionUser, emp: Row, dir: 'in' | 'out'
 
 // ───────── access ─────────
 function mayViewPhoto(u: SessionUser, ph: Row): boolean {
-  if (ph.kind === 'profile') return true;   // directory photo
+  if (ph.kind === 'profile') return canSeeEmployee(u, ph.employee_id) || ph.employee_id === u.employee_id;   // directory photo (hidden employees stay hidden)
   if (u.employee_id && ph.employee_id === u.employee_id) return true;
   if (u.role === 'employee' || !can(u, 'attendance', 'view')) return false;
   return inEmpScope(u, empRow(ph.employee_id));

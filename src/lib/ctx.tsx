@@ -6,7 +6,7 @@ import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { api, setToken, setBranchParam, refreshSession, onSessionExpired, ApiError } from './api.ts';
 import type { Action, Role } from '../../shared/collections.ts';
 
-export interface User { id: string; email: string; role: Role; employee_id: string | null; name: string; code: string | null; branch_id: string | null; designation: string | null; must_change: boolean }
+export interface User { id: string; email: string; role: Role; employee_id: string | null; name: string; code: string | null; branch_id: string | null; designation: string | null; must_change: boolean; roles?: string[]; owner?: boolean }
 export interface Branch { id: string; code: string; name: string; city: string; state: string; address: string; lat: number; lng: number; geofence_m: number }
 export interface EmpOption { id: string; code: string; name: string; designation: string | null; department: string | null; branch_id: string; manager_id: string | null; status: string; photo_id?: string | null }
 type Perms = Record<string, Action[]>;
@@ -90,7 +90,8 @@ export function Providers({ children }: { children: ReactNode }) {
 
   const auth = useMemo<AuthCtx>(() => ({
     user, ready, permissions, home, login, logout, applySession,
-    can: (m, a = 'view') => permissions[m]?.includes(a) ?? false,
+    // 'owner' is not a matrix module: it follows the Business Owner / Authorized Director role (the server enforces it again)
+    can: (m, a = 'view') => (m === 'owner' ? !!user?.owner : permissions[m]?.includes(a) ?? false),
     isGlobal: !!user && ['super_admin', 'hr', 'finance'].includes(user.role),
   }), [user, ready, permissions, home, login, logout, applySession]);
   const app = useMemo<AppCtx>(() => ({
