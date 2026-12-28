@@ -1,11 +1,20 @@
 # INDOHRMS: Database Migration Record
 
-**Live data has NOT been migrated.** Migration 5 runs automatically only when this branch is deployed, which needs the owner's explicit approval. On deploy, the existing "backup before migration" step takes a `premigrate5` copy first.
+## Live migration record
+- **Approved by the owner on 28 Dec 2026.**
+- **Applied at 13:35:02 UTC** on the shared Neon database. It ran from the preview deployment of this branch (`dpl_HHzDJ5X5EBKtxUBoAdnZx8SEDBV6`).
+- **Backup:** taken immediately before the migration, as `zkc_hrms_2026-12-28T13-35-02_premigrate5.sqlite` (Settings → Backups).
+- **Log line:** `[migrate] Applied 5: owner identity, business roles, …`.
+- **Checks afterwards:**
+  - No errors or fatal entries in the project's runtime logs.
+  - The production site, still on `main` code, answers normally.
+  - Old code ignores the new tables. Employees it inserts get `privacy_level` 1 by default.
+- **Not merged to `main` and not deployed to production yet.**
 
 ## ⚠ Preview deployments share the production database
 - **Finding (28 Dec 2026):** on Vercel project `hrms-vp3j`, `DATABASE_URL` and every other Postgres variable target both **production and preview**.
 - **Risk:** any pushed branch gets a preview deployment, and its first request runs pending migrations against the **live** database.
-- **Decision:** this branch has therefore **not been pushed**.
+- **Decision:** the branch was held until the owner approved the live migration (option 3 below). It was then pushed and migrated.
 - **Before pushing, choose one:**
   1. Give previews their own database: a Neon branch, with the preview-target variables pointing at it.
   2. Turn off automatic preview deployments for this project.
