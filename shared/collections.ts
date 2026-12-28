@@ -7,7 +7,7 @@ export type Action = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export
 export const ROLES: Role[] = ['super_admin', 'hr', 'manager', 'finance', 'employee'];
 export const ACTIONS: Action[] = ['view', 'create', 'edit', 'delete', 'approve', 'export'];
 export const ROLE_LABEL: Record<Role, string> = {
-  super_admin: 'Super Administrator',
+  super_admin: 'Super Administrator (Technical)',
   hr: 'HR Manager',
   manager: 'Manager',
   finance: 'Finance Manager',

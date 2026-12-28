@@ -1,4 +1,5 @@
 import { clockNow } from './clock.ts';
+import { canSeeEmployee, canSeeSalary, privacySql, userCanSeeEmployee, isOwner as isOwnerUser } from './privacy.ts';
 import { isCalendarDate } from '../shared/dates.ts';
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
@@ -22,6 +23,8 @@ export const SELF_APPROVAL = 'Self-approval is not permitted. Another authorised
 export interface SessionUser {
   id: string; email: string; role: Role; employee_id: string | null; name: string; code: string | null;
   branch_id: string | null; designation: string | null; must_change: boolean;
+  /** business roles held (user_roles); privacy capabilities derive from these, never from the base role alone */
+  roles?: string[];
 }
 export type Req = Request & { user: SessionUser };
 export type Handler = (req: Req, res: Response) => unknown;
@@ -98,6 +101,7 @@ export function empRow(id: string | null | undefined): Row | undefined {
 export function inEmpScope(u: SessionUser, emp: Row | undefined): boolean {
   if (!emp) return false;
   if (emp.id === u.employee_id) return true;
+  if (!canSeeEmployee(u, emp.id)) return false;
   if (isGlobal(u)) return true;
   if (u.role === 'manager') return emp.branch_id === u.branch_id;
   return false;
@@ -105,11 +109,18 @@ export function inEmpScope(u: SessionUser, emp: Row | undefined): boolean {
 export function scopedEmployee(u: SessionUser, id: string): Row {
   const e = empRow(id);
   if (!e) notFound('Employee not found');
+  // a hidden (restricted / owner-private) employee is indistinguishable from a missing one
+  if (!canSeeEmployee(u, e!.id) && e!.id !== u.employee_id) notFound('Employee not found');
   if (!inEmpScope(u, e)) forbid('This employee is outside your authorised branch.');
   return e!;
 }
 /** SQL fragment restricting an employees alias to the user's scope, honouring the header branch filter */
 export function empScopeSql(u: SessionUser, alias: string, branchFilter?: unknown): { sql: string; params: string[] } {
+  const base = branchScopeSql(u, alias, branchFilter);
+  const p = privacySql(u, alias);
+  return p.sql === '1=1' ? base : { sql: `(${base.sql}) AND ${p.sql}`, params: [...base.params, ...p.params] };
+}
+function branchScopeSql(u: SessionUser, alias: string, branchFilter?: unknown): { sql: string; params: string[] } {
   if (isGlobal(u)) {
     if (typeof branchFilter === 'string' && branchFilter && branchFilter !== 'all') return { sql: `${alias}.branch_id = ?`, params: [branchFilter] };
     return { sql: '1=1', params: [] };
@@ -126,7 +137,11 @@ const mask = (v: unknown, keep = 4): string | null => {
 /** Server-side redaction of bank / PAN / Aadhaar / salary for unauthorised roles */
 export function redactEmployee(u: SessionUser, e: Row): Row {
   const out: Row = { ...e };
-  const full = seesSensitive(u) || e.id === u.employee_id;
+  const self = e.id === u.employee_id;
+  const full = seesSensitive(u) || self;
+  if (!self && !canSeeSalary(u, e.id)) { out.monthly_gross = null; out.salary_restricted = true; }
+  if (!self && !isOwnerUser(u)) delete out.app_access;
+  if (out.manager_id && !canSeeEmployee(u, out.manager_id) && out.manager_id !== u.employee_id) { out.manager_id = null; out.manager_name = null; }
   if (!full) {
     out.bank_account = mask(e.bank_account);
     out.pan = mask(e.pan, 2);
@@ -173,7 +188,7 @@ export function notifyEmployee(employeeId: string | null, title: string, body: s
   for (const u of all("SELECT id FROM users WHERE employee_id = ? AND status = 'active'", employeeId)) notifyUser(u.id, title, body, link);
 }
 /** Notify everyone who can approve in `module` for the given branch (excluding one user) */
-export function notifyApprovers(module: string, branchId: string | null, exceptUserId: string, title: string, body: string, link: string, roles?: Role[]): void {
+export function notifyApprovers(module: string, branchId: string | null, exceptUserId: string, title: string, body: string, link: string, roles?: Role[], aboutEmployee?: string | null): void {
   const m = loadMatrix();
   const rows = all("SELECT u.id, u.role, e.branch_id FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.status = 'active'");
   for (const r of rows) {
@@ -182,6 +197,8 @@ export function notifyApprovers(module: string, branchId: string | null, exceptU
     if (!m[r.role as Role]?.[module]?.includes('approve')) continue;
     if (r.role === 'manager' && r.branch_id !== branchId) continue;
     if (r.role === 'employee') continue;
+    // restricted / owner-private employees are never named to users who cannot see them
+    if (aboutEmployee && !userCanSeeEmployee(r.id, aboutEmployee)) continue;
     notifyUser(r.id, title, body, link);
   }
 }

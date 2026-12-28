@@ -19,6 +19,8 @@ import { purgeDemoData } from './purge.ts';
 import { listRules, reviewRule, addRuleVersion } from './statutory.ts';
 import { payrollJournal, postPayrollJournal, postingsFor } from './journal.ts';
 import { punchWithPhoto, policyFor } from './photos.ts';
+import { privacyCtx, privacySql, salaryVisibleSql, canSeeEmployee, canSeeSalary, guardSlip, logSensitiveAccess } from './privacy.ts';
+import { SCOPE_STATEMENT } from '../shared/roles.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const api = express.Router();
@@ -79,8 +81,9 @@ const EMP_SELECT = `SELECT e.*, b.name AS branch_name, b.code AS branch_code, m.
   FROM employees e JOIN branches b ON b.id = e.branch_id LEFT JOIN employees m ON m.id = e.manager_id LEFT JOIN users u ON u.employee_id = e.id`;
 
 /** Minimal, non-sensitive directory for pickers (names only) — available to every signed-in user */
-api.get('/employees/options', h((_req, res) => {
-  res.json(all("SELECT e.id, e.code, e.name, e.designation, e.department, e.branch_id, e.manager_id, e.status, e.photo_id FROM employees e WHERE e.status != 'exited' ORDER BY e.name"));
+api.get('/employees/options', h((req, res) => {
+  const pv = privacySql(req.user, 'e');
+  res.json(all(`SELECT e.id, e.code, e.name, e.designation, e.department, e.branch_id, e.manager_id, e.status, e.photo_id FROM employees e WHERE e.status != 'exited' AND ${pv.sql} ORDER BY e.name`, ...pv.params).map((e) => (e.manager_id && !canSeeEmployee(req.user, e.manager_id) ? { ...e, manager_id: null } : e)));
 }));
 api.get('/employees', h((req, res) => {
   need(req.user, 'employees', 'view');
@@ -90,7 +93,12 @@ api.get('/employees', h((req, res) => {
 api.get('/employees/:id', h((req, res) => {
   const e = get(`${EMP_SELECT} WHERE e.id = ?`, String(req.params.id));
   if (!e) notFound('Employee not found');
-  if (e!.id !== req.user.employee_id) { need(req.user, 'employees', 'view'); if (!inEmpScope(req.user, e)) forbid('This employee is outside your authorised branch.'); }
+  if (e!.id !== req.user.employee_id) {
+    need(req.user, 'employees', 'view');
+    if (!canSeeEmployee(req.user, e!.id)) { logSensitiveAccess(req.user, e!.id, 'employee.view', 'denied', req.ip); notFound('Employee not found'); }
+    if (!inEmpScope(req.user, e)) forbid('This employee is outside your authorised branch.');
+    logSensitiveAccess(req.user, e!.id, 'employee.view', 'allowed', req.ip);
+  }
   res.json(redactEmployee(req.user, e!));
 }));
 
@@ -142,25 +150,30 @@ export function createLifecycle(employeeId: string, doj: string, complete = fals
 const mayGrant = (u: SessionUser, role: string): boolean => ROLES.includes(role as Role) && (u.role === 'super_admin' || (u.role === 'hr' && (role === 'employee' || role === 'manager')));
 
 /** Creates an employee with a login and lifecycle record. Shared by the employee form and candidate conversion. */
-function createEmployee(u: SessionUser, body: Row, ip: string | undefined): { id: string; code: string; temp_password: string } {
+export function createEmployee(u: SessionUser, body: Row, ip: string | undefined, privacy?: { level: number; app_access: Row | null }): { id: string; code: string; temp_password: string } {
   const e = cleanEmployee(body);
   checkBank(e.bank_name);
   const role = str(body.role) || 'employee';
   if (!mayGrant(u, role)) forbid('Only the Super Administrator can grant HR, Finance or Super Administrator roles.');
   if (get('SELECT id FROM employees WHERE lower(email) = ?', e.email) || get('SELECT id FROM users WHERE lower(email) = ?', e.email)) bad('An employee with this email already exists.');
   return tx(() => {
-    const maxCode = all("SELECT code FROM employees WHERE code LIKE 'EMP%'").reduce((m, r) => Math.max(m, Number(String(r.code).slice(3)) || 0), 0);
-    const id = uid('emp'), code = 'EMP' + String(maxCode + 1).padStart(3, '0'), t = now();
+    // restricted / owner-private employees use their own code series, so the regular EMP sequence shows no tell-tale gaps
+    const series = privacy && privacy.level >= 3 ? 'PRV' : 'EMP';
+    const maxCode = all(`SELECT code FROM employees WHERE code LIKE '${series}%'`).reduce((m, r) => Math.max(m, Number(String(r.code).slice(3)) || 0), 0);
+    const id = uid('emp'), code = series + String(maxCode + 1).padStart(3, '0'), t = now();
     run(`INSERT INTO employees (id, code, name, email, phone, gender, dob, doj, department, designation, branch_id, manager_id, shift_id, employment_type, status, monthly_gross,
       bank_name, bank_account, ifsc, pan, aadhaar, uan, esi_no, address, emergency_contact, notice_days, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'probation',?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, code, e.name, e.email, e.phone, e.gender, e.dob, e.doj, e.department, e.designation, e.branch_id, e.manager_id, e.shift_id, e.employment_type, e.monthly_gross,
       e.bank_name, e.bank_account, e.ifsc, e.pan, e.aadhaar, e.uan, e.esi_no, e.address, e.emergency_contact, e.notice_days, t, t);
     run('UPDATE employees SET personal_email = ?, official_phone = ? WHERE id = ?', e.personal_email, e.official_phone, id);
+    // privacy is set inside the same transaction, so a private employee is never visible as Level 1, even briefly
+    if (privacy) run('UPDATE employees SET privacy_level = ?, app_access = ? WHERE id = ?', privacy.level, privacy.app_access ? JSON.stringify(privacy.app_access) : null, id);
     const pw = tempPassword();
     run("INSERT INTO users (id, email, employee_id, role, password_hash, status, must_change, created_at) VALUES (?,?,?,?,?,'active',1,?)", uid('usr'), e.email, id, role, hashPassword(pw), t);
     createLifecycle(id, e.doj);
     ensureBalances(id, ist().year);
-    audit(u, 'EMPLOYEE_CREATED', 'employee', id, { code, name: e.name, branch_id: e.branch_id, designation: e.designation, role }, { branch: e.branch_id, ip });
+    if (privacy && privacy.level > 1) audit(u, 'OWNER_PRIVATE_EMPLOYEE_CREATED', 'employee', id, { code, level: privacy.level }, { ip });
+    else audit(u, 'EMPLOYEE_CREATED', 'employee', id, { code, name: e.name, branch_id: e.branch_id, designation: e.designation, role }, { branch: e.branch_id, ip });
     return { id, code, temp_password: pw };
   });
 }
@@ -203,7 +216,11 @@ api.patch('/employees/:id', h((req, res) => {
     if (!self) forbid();
     // self-service: contact details only
     for (const k of Object.keys(body)) if (!['phone', 'personal_email', 'address', 'emergency_contact'].includes(k)) delete body[k];
-  } else if (!inEmpScope(u, cur)) forbid();
+  } else if (!canSeeEmployee(u, cur!.id)) notFound('Employee not found');
+  else if (!inEmpScope(u, cur)) forbid();
+  // a user who cannot see this salary cannot change it (and a masked/blank value must never overwrite the real one)
+  if (!self && !canSeeSalary(u, cur!.id)) delete body.monthly_gross;
+  for (const k of ['privacy_level', 'app_access']) delete body[k];
   if (self) {
     // nobody edits their own pay, role, statutory identity or reporting line
     for (const k of ['monthly_gross', 'role', 'manager_id', 'branch_id', 'pan', 'aadhaar', 'bank_account', 'ifsc', 'bank_name', 'doj', 'notice_days']) {
@@ -267,7 +284,8 @@ api.post('/employees/:id/reset-password', h((req, res) => {
 
 api.get('/users/pending', h((req, res) => {
   need(req.user, 'employees', 'edit');
-  res.json(all("SELECT u.id, u.email, u.created_at, e.name, e.code, e.designation, b.name AS branch_name FROM users u JOIN employees e ON e.id = u.employee_id JOIN branches b ON b.id = e.branch_id WHERE u.status = 'pending' ORDER BY u.created_at"));
+  const pv = privacySql(req.user, 'e');
+  res.json(all(`SELECT u.id, u.email, u.created_at, e.name, e.code, e.designation, b.name AS branch_name FROM users u JOIN employees e ON e.id = u.employee_id JOIN branches b ON b.id = e.branch_id WHERE u.status = 'pending' AND ${pv.sql} ORDER BY u.created_at`, ...pv.params));
 }));
 api.post('/users/:id/decision', h((req, res) => {
   need(req.user, 'employees', 'edit');
@@ -687,7 +705,7 @@ api.get('/attendance/board', h((req, res) => {
 function kioskEmployee(u: SessionUser, code: unknown): Row {
   need(u, 'kiosk', 'create');
   const e = get('SELECT * FROM employees WHERE upper(code) = ?', str(code, 20).toUpperCase());
-  if (!e || e.status === 'exited') notFound('No active employee with this Employee ID.');
+  if (!e || e.status === 'exited' || !canSeeEmployee(u, e.id)) notFound('No active employee with this Employee ID.');
   if (!inEmpScope(u, e)) forbid('This employee belongs to another branch.');
   return e!;
 }
@@ -801,34 +819,62 @@ api.post('/backups/:name/restore', h((req, res) => {
   audit(actor, 'BACKUP_RESTORED', 'backup', String(req.params.name), { note: 'Database replaced from backup; a pre-restore backup was taken automatically.' }, { ip: req.ip });
   res.json({ ok: true });
 }));
+/** Audit rows about employees hidden from this user (and owner-vault actions) are withheld; the hash chain itself is verified server-side */
+function auditVisible(u: SessionUser, rows: Row[]): Row[] {
+  const ctx = privacyCtx(u);
+  if (ctx.owner) return rows;
+  const hidden = [...ctx.hidden];
+  const marks = hidden.length ? all(`SELECT id, code FROM employees WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(hidden)).flatMap((e) => [String(e.id), `"${e.code}"`]) : [];
+  return rows.filter((r) => !String(r.action).startsWith('OWNER_') && !marks.some((m) => r.entity_id === m || String(r.details ?? '').includes(m)));
+}
 api.get('/audit-logs', h((req, res) => {
   const u = req.user;
   if (u.role !== 'super_admin' && u.role !== 'hr') forbid('Only HR and the Super Administrator can read the audit trail.');
   const where: string[] = ['1=1'], p: string[] = [];
   if (typeof req.query.entity === 'string' && req.query.entity) { where.push('entity = ?'); p.push(req.query.entity); }
   if (typeof req.query.q === 'string' && req.query.q) { where.push('(action LIKE ? OR actor_name LIKE ? OR details LIKE ?)'); const q = `%${req.query.q}%`; p.push(q, q, q); }
-  res.json({ rows: all(`SELECT id, at, actor_name, actor_role, action, entity, entity_id, branch_id, details, hash FROM audit_logs WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 500`, ...p), chain: u.role === 'super_admin' ? verifyAuditChain() : null });
+  res.json({ rows: auditVisible(u, all(`SELECT id, at, actor_name, actor_role, action, entity, entity_id, branch_id, details, hash FROM audit_logs WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 500`, ...p)), chain: u.role === 'super_admin' ? verifyAuditChain() : null });
 }));
 
 // ───────── Payroll ─────────
 const payrollWide = (u: SessionUser) => ['super_admin', 'finance', 'hr'].includes(u.role) && can(u, 'payroll', 'view');
-const runView = (r: Row): Row => ({ ...r, totals: r.totals ? JSON.parse(r.totals) : null, processed_by_name: get('SELECT e.name FROM users u JOIN employees e ON e.id = u.employee_id WHERE u.id = ?', r.processed_by ?? '')?.name ?? null,
+const runViewAll = (r: Row): Row => ({ ...r, totals: r.totals ? JSON.parse(r.totals) : null, processed_by_name: get('SELECT e.name FROM users u JOIN employees e ON e.id = u.employee_id WHERE u.id = ?', r.processed_by ?? '')?.name ?? null,
   approved_by_name: get('SELECT e.name FROM users u JOIN employees e ON e.id = u.employee_id WHERE u.id = ?', r.approved_by ?? '')?.name ?? null,
   paid_count: get("SELECT count(*) c FROM payslips WHERE run_id = ? AND payment_status = 'paid'", r.id)!.c, slip_count: get('SELECT count(*) c FROM payslips WHERE run_id = ?', r.id)!.c });
+/** Run summary as this user may see it: totals and counts are recomputed over the payslips they are authorised for */
+function runView(r: Row, u: SessionUser): Row {
+  const base = runViewAll(r);
+  const ctx = privacyCtx(u);
+  if (!ctx.salaryHidden.size) return base;
+  const slips = all('SELECT employee_id, gross, deductions, net, payment_status, data FROM payslips WHERE run_id = ?', r.id).filter((p) => !ctx.hidden.has(p.employee_id));
+  const pay = slips.filter((p) => !ctx.salaryHidden.has(p.employee_id));
+  if (pay.length === base.slip_count) return base;
+  const t: Row = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0, missing_punches: 0, overtime_hours: 0 };
+  for (const p of pay) {
+    const d = JSON.parse(p.data);
+    t.employees++; t.gross += p.gross; t.deductions += p.deductions; t.net += p.net;
+    t.employer_pf += d.employer?.pf ?? 0; t.employer_esi += d.employer?.esi ?? 0; t.lop_days += d.attendance?.lop ?? 0; t.missing_punches += d.attendance?.missing_punch ?? 0; t.overtime_hours += d.attendance?.overtime_hours ?? 0;
+  }
+  for (const k of Object.keys(t)) t[k] = round2(t[k]);
+  return { ...base, totals: { ...t, confidential_excluded: slips.length - pay.length, scope: SCOPE_STATEMENT }, slip_count: slips.length, paid_count: slips.filter((p) => p.payment_status === 'paid').length };
+}
 const slipView = (p: Row, withData = false) => ({ id: p.id, run_id: p.run_id, employee_id: p.employee_id, month: p.month, gross: p.gross, deductions: p.deductions, net: p.net, payment_status: p.payment_status,
   payment_mode: p.payment_mode, payment_ref: p.payment_ref, payment_date: p.payment_date, paid_by: p.paid_by, employee_name: p.employee_name, employee_code: p.employee_code, branch_name: p.branch_name, run_status: p.run_status,
   ...(withData ? { data: JSON.parse(p.data) } : { lop: JSON.parse(p.data).attendance.lop, payable: JSON.parse(p.data).attendance.payable }) });
+/** A payslip row whose amounts this user may not see: identity and payment status only */
+const confidentialSlip = (p: Row) => ({ id: p.id, run_id: p.run_id, employee_id: p.employee_id, month: p.month, gross: null, deductions: null, net: null, payment_status: p.payment_status,
+  payment_mode: null, payment_ref: null, payment_date: null, paid_by: null, employee_name: p.employee_name, employee_code: p.employee_code, branch_name: p.branch_name, run_status: p.run_status, lop: null, payable: null, confidential: true });
 const SLIP_SQL = `SELECT p.*, e.name AS employee_name, e.code AS employee_code, b.name AS branch_name, r.status AS run_status FROM payslips p JOIN employees e ON e.id = p.employee_id
   JOIN payroll_runs r ON r.id = p.run_id LEFT JOIN branches b ON b.id = p.branch_id`;
 
 api.get('/payroll-runs', h((req, res) => {
   need(req.user, 'payroll', 'view');
-  res.json(payrollWide(req.user) ? all('SELECT * FROM payroll_runs ORDER BY month DESC').map(runView) : []);
+  res.json(payrollWide(req.user) ? all('SELECT * FROM payroll_runs ORDER BY month DESC').map((r) => runView(r, req.user)) : []);
 }));
 api.post('/payroll-runs', h((req, res) => {
   need(req.user, 'payroll', 'create');
   if (!payrollWide(req.user)) forbid();
-  res.status(201).json(runView(processPayroll(String(req.body?.month ?? ''), req.user)));
+  res.status(201).json(runView(processPayroll(String(req.body?.month ?? ''), req.user), req.user));
 }));
 api.get('/payroll-runs/:id', h((req, res) => {
   need(req.user, 'payroll', 'view');
@@ -837,7 +883,7 @@ api.get('/payroll-runs/:id', h((req, res) => {
   if (!r) notFound('Payroll run not found');
   const b = req.query.branch;
   const slips = all(`${SLIP_SQL} WHERE p.run_id = ? ${typeof b === 'string' && b && b !== 'all' ? 'AND p.branch_id = ?' : ''} ORDER BY e.code`, r!.id, ...(typeof b === 'string' && b && b !== 'all' ? [b] : []));
-  res.json({ run: runView(r!), payslips: slips.map((s) => slipView(s)) });
+  res.json({ run: runView(r!, req.user), payslips: slips.map((s) => guardSlip(req.user, s)).filter((s): s is Row => !!s).map((s) => s.confidential ? confidentialSlip(s) : slipView(s)), scope: SCOPE_STATEMENT });
 }));
 // ───────── Payroll accounting journal (balanced, idempotent ERP posting outbox; no live ERP write adapter) ─────────
 const financeOnly = (u: SessionUser) => { need(u, 'payroll', 'view'); if (!['super_admin', 'finance'].includes(u.role)) forbid('Payroll journals are restricted to Finance and the Super Administrator.'); };
@@ -894,14 +940,14 @@ api.post('/payroll-runs/:id/decision', h((req, res) => {
   audit(u, approve ? 'PAYROLL_APPROVED' : 'PAYROLL_REJECTED', 'payroll_run', r!.id, { month: r!.month, remarks, totals: JSON.parse(r!.totals ?? '{}') }, { ip: req.ip });
   if (r!.processed_by) notifyUser(r!.processed_by, `Payroll ${r!.month} ${approve ? 'approved' : 'sent back'}`, approve ? 'Record salary payments with UTR / NEFT / RTGS / cash receipt details.' : remarks, '/payroll');
   if (approve) for (const s of all('SELECT employee_id FROM payslips WHERE run_id = ?', r!.id)) notifyEmployee(s.employee_id, `Payslip for ${r!.month} is available`, 'Your salary slip has been approved.', '/payroll');
-  res.json(runView(get('SELECT * FROM payroll_runs WHERE id = ?', r!.id)!));
+  res.json(runView(get('SELECT * FROM payroll_runs WHERE id = ?', r!.id)!, req.user));
 }));
 api.post('/payslips/:id/pay', h((req, res) => {
   const u = req.user;
   need(u, 'payroll', 'edit');
   if (!payrollWide(u)) forbid();
   const p = get(`${SLIP_SQL} WHERE p.id = ?`, String(req.params.id));
-  if (!p) notFound('Payslip not found');
+  if (!p || !canSeeSalary(u, p.employee_id)) notFound('Payslip not found');
   if (p!.run_status !== 'approved') throw new HttpError(409, 'Payments can be recorded only after the Super Administrator approves the payroll.');
   if (p!.payment_status === 'paid') throw new HttpError(409, 'Payment is already recorded for this payslip.');
   if (p!.employee_id === u.employee_id) { audit(u, 'SELF_APPROVAL_BLOCKED', 'payslip', p!.id, { month: p!.month }); forbid('You cannot record your own salary payment. Another authorised payroll user must do this.'); }
@@ -934,6 +980,8 @@ api.get('/payslips/:id', h((req, res) => {
   if (!p) notFound('Payslip not found');
   const own = p!.employee_id === req.user.employee_id && ['approved', 'paid'].includes(p!.run_status);
   if (!own && !payrollWide(req.user)) notFound('Payslip not found');
+  if (!own && !canSeeSalary(req.user, p!.employee_id)) { logSensitiveAccess(req.user, p!.employee_id, 'payslip.view', 'denied', req.ip); notFound('Payslip not found'); }
+  if (!own) logSensitiveAccess(req.user, p!.employee_id, 'payslip.view', 'allowed', req.ip);
   if (!own) audit(req.user, 'PAYSLIP_VIEWED', 'payslip', p!.id, { employee: p!.employee_code, month: p!.month }, { branch: p!.branch_id });
   res.json({ ...slipView(p!, true), company: getSetting('company', {}) });
 }));
@@ -941,7 +989,9 @@ api.get('/payslips/:id', h((req, res) => {
 // ───────── Full & Final ─────────
 api.post('/fnf/calculate', h((req, res) => {
   need(req.user, 'fnf', 'view');
-  res.json(computeFnf(scopedEmployee(req.user, String(req.body?.employee_id ?? '')), req.body ?? {}));
+  const fe = scopedEmployee(req.user, String(req.body?.employee_id ?? ''));
+  if (!canSeeSalary(req.user, fe.id) && fe.id !== req.user.employee_id) forbid('This employee\'s salary is confidential. The owner or a Confidential Payroll Officer must prepare the settlement.');
+  res.json(computeFnf(fe, req.body ?? {}));
 }));
 api.post('/fnf', h((req, res) => {
   const u = req.user;
@@ -1001,7 +1051,8 @@ api.get('/celebrations', h((req, res) => {
   need(req.user, 'celebrations', 'view');
   const today = ist().date, year = Number(today.slice(0, 4));
   const out: Row[] = [];
-  for (const e of all("SELECT e.id, e.name, e.designation, e.dob, e.doj, b.name AS branch_name FROM employees e JOIN branches b ON b.id = e.branch_id WHERE e.status != 'exited'")) {
+  const pv = privacySql(req.user, 'e');
+  for (const e of all(`SELECT e.id, e.name, e.designation, e.dob, e.doj, b.name AS branch_name FROM employees e JOIN branches b ON b.id = e.branch_id WHERE e.status != 'exited' AND ${pv.sql}`, ...pv.params)) {
     for (const [type, src] of [['birthday', e.dob], ['anniversary', e.doj]] as const) {
       if (!src) continue;
       let next = `${year}${String(src).slice(4)}`;
@@ -1046,8 +1097,10 @@ api.get('/employees/:id/dossier', h((req, res) => {
   const e = get(`${EMP_SELECT} WHERE e.id = ?`, String(req.params.id));
   if (!e) notFound('Employee not found');
   const self = e!.id === u.employee_id;
+  if (!self && !canSeeEmployee(u, e!.id)) { logSensitiveAccess(u, e!.id, 'dossier.view', 'denied', req.ip); notFound('Employee not found'); }
   if (!self && (u.role === 'employee' || !inEmpScope(u, e))) forbid('This dossier is outside your access.');
-  const pay = self || seesSensitive(u);
+  if (!self) logSensitiveAccess(u, e!.id, 'dossier.view', 'allowed', req.ip);
+  const pay = self || (seesSensitive(u) && canSeeSalary(u, e!.id));
   const year = ist().year;
   const coll = (name: string) => recs(name, 'AND employee_id = ? ORDER BY created_at DESC LIMIT 100', e!.id).map((r) => ({ id: r.id, status: r.status, data: (({ history: _h, receipt: _r, image: _i, ...d }) => d)(r.data), created_at: r.created_at }));
   if (!self) audit(u, 'DOSSIER_VIEWED', 'employee', e!.id, { code: e!.code }, { branch: e!.branch_id });
@@ -1057,7 +1110,7 @@ api.get('/employees/:id/dossier', h((req, res) => {
     leave_balances: balances(e!.id, year), leaves: coll('leave-requests'),
     payslips: pay ? all(`${SLIP_SQL} WHERE p.employee_id = ? ${seesSensitive(u) ? '' : "AND r.status IN ('approved','paid')"} ORDER BY p.month DESC`, e!.id).map((s) => slipView(s)) : null,
     loans: pay ? coll('loans') : null, assets: coll('assets'), tools: coll('lab-tools'), gate_passes: coll('gate-passes'), letters: seesSensitive(u) ? coll('hr-letters') : [],
-    audit: u.role === 'super_admin' || u.role === 'hr' ? all("SELECT at, actor_name, action, entity, details FROM audit_logs WHERE entity_id = ? OR details LIKE ? ORDER BY id DESC LIMIT 100", e!.id, `%"${e!.code}"%`) : null,
+    audit: u.role === 'super_admin' || u.role === 'hr' ? auditVisible(u, all("SELECT at, actor_name, action, entity, details FROM audit_logs WHERE entity_id = ? OR details LIKE ? ORDER BY id DESC LIMIT 100", e!.id, `%"${e!.code}"%`)) : null,
   });
 }));
 
@@ -1107,12 +1160,13 @@ api.get('/dashboard', h((req, res) => {
       leave_pending: leaves.filter((l) => l.status === 'pending').length,
     };
     if (payrollWide(u)) {
-      const runs = all('SELECT * FROM payroll_runs ORDER BY month DESC LIMIT 6').map(runView);
+      const runs = all('SELECT * FROM payroll_runs ORDER BY month DESC LIMIT 6').map((r) => runView(r, u));
       const sumRecs = (c: string, st: string[], key: string) => recs(c).filter((r) => st.includes(r.status)).reduce((s, r) => s + (Number(r.data[key]) || 0), 0);
       out.finance = {
         runs: runs.reverse(), current_month: month, current_run: runs.find((r) => r.month === month) ?? null,
-        monthly_gross_commitment: all("SELECT sum(monthly_gross) s FROM employees WHERE status != 'exited'")[0].s ?? 0,
-        unpaid_payslips: get("SELECT count(*) c, coalesce(sum(p.net),0) s FROM payslips p JOIN payroll_runs r ON r.id = p.run_id WHERE r.status = 'approved' AND p.payment_status = 'unpaid'"),
+        monthly_gross_commitment: (() => { const sv = salaryVisibleSql(u, 'e'); return all(`SELECT sum(e.monthly_gross) s FROM employees e WHERE e.status != 'exited' AND ${sv.sql}`, ...sv.params)[0].s ?? 0; })(),
+        unpaid_payslips: (() => { const sv = salaryVisibleSql(u, 'e'); return get(`SELECT count(*) c, coalesce(sum(p.net),0) s FROM payslips p JOIN payroll_runs r ON r.id = p.run_id JOIN employees e ON e.id = p.employee_id WHERE r.status = 'approved' AND p.payment_status = 'unpaid' AND ${sv.sql}`, ...sv.params); })(),
+        scope: SCOPE_STATEMENT,
         expenses_pending: sumRecs('expenses', ['pending'], 'amount'), expenses_to_reimburse: sumRecs('expenses', ['approved'], 'amount'),
         loans_outstanding: sumRecs('loans', ['disbursed'], 'outstanding'), travel_claims_open: sumRecs('travel-claims', ['pending', 'approved'], 'total'),
         vendor_payments_open: sumRecs('vendor-payments', ['pending', 'approved'], 'amount'),
@@ -1194,7 +1248,8 @@ function buildAnalytics(u: SessionUser, q: Row): Row {
     const bf = typeof q.branch === 'string' && q.branch && q.branch !== 'all' ? q.branch : null;
     const runs = all('SELECT id, month, status FROM payroll_runs ORDER BY month DESC LIMIT 6').reverse();
     const part = (d: Row, re: RegExp) => (d.deductions as Row[] ?? []).filter((x) => re.test(x.label)).reduce((t, x) => t + Number(x.amount || 0), 0);
-    const slipsOf = (runId: string) => all('SELECT branch_id, gross, deductions, net, payment_status, data FROM payslips WHERE run_id = ?', runId).filter((p) => !bf || p.branch_id === bf);
+    const pctx = privacyCtx(u);
+    const slipsOf = (runId: string) => all('SELECT employee_id, branch_id, gross, deductions, net, payment_status, data FROM payslips WHERE run_id = ?', runId).filter((p) => (!bf || p.branch_id === bf) && !pctx.salaryHidden.has(p.employee_id));
     const payroll = runs.map((r) => {
       const t = { month: r.month, status: r.status, net: 0, pf: 0, esi: 0, pt: 0, tds: 0, other: 0, gross: 0, employees: 0 };
       for (const p of slipsOf(r.id)) {
@@ -1210,7 +1265,7 @@ function buildAnalytics(u: SessionUser, q: Row): Row {
     const months: string[] = [];
     for (let i = 5; i >= 0; i--) { const d = new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5, 7)) - 1 - i, 1)); months.push(d.toISOString().slice(0, 7)); }
     const sumBy = (coll: string, st: string[], m: string) => recs(coll).filter((r) => st.includes(r.status) && String(r.created_at).slice(0, 7) === m && (!bf || r.branch_id === bf)).reduce((t, r) => t + (Number(r.data.amount) || 0), 0);
-    const settled = all("SELECT p.branch_id, p.net, p.payment_status FROM payslips p JOIN payroll_runs r ON r.id = p.run_id WHERE r.status IN ('approved','paid')").filter((p) => !bf || p.branch_id === bf);
+    const settled = all("SELECT p.employee_id, p.branch_id, p.net, p.payment_status FROM payslips p JOIN payroll_runs r ON r.id = p.run_id WHERE r.status IN ('approved','paid')").filter((p) => (!bf || p.branch_id === bf) && !pctx.salaryHidden.has(p.employee_id));
     out.finance = {
       payroll, last_month: lastRun?.month ?? null,
       branch_cost: allB.map((b) => { const ps = lastSlips.filter((p) => p.branch_id === b.id); return { name: b.name, code: b.code, gross: ps.reduce((t, p) => t + p.gross, 0), net: ps.reduce((t, p) => t + p.net, 0), employees: ps.length }; }).filter((b) => b.employees > 0),
@@ -1271,11 +1326,11 @@ function buildReport(u: SessionUser, type: string, q: Row): { title: string; col
     const rows = all(`${SLIP_SQL} WHERE p.month = ? ${typeof q.branch === 'string' && q.branch && q.branch !== 'all' ? 'AND p.branch_id = ?' : ''} ORDER BY e.code`, m, ...(typeof q.branch === 'string' && q.branch && q.branch !== 'all' ? [q.branch] : []));
     const ded = (d: Row, k: string) => d.deductions.find((x: Row) => x.label.startsWith(k))?.amount ?? 0;
     return { title: `Payroll Register ${m}`, columns: ['Emp ID', 'Name', 'Branch', 'Payable Days', 'LOP Days', 'Gross Earned', 'PF', 'ESI', 'Prof. Tax', 'TDS', 'Total Deductions', 'Net Payable', 'Run Status', 'Payment', 'Mode', 'Reference'],
-      rows: rows.map((p) => { const d = JSON.parse(p.data); return [p.employee_code, p.employee_name, p.branch_name, d.attendance.payable, d.attendance.lop, p.gross, ded(d, 'Provident'), ded(d, 'ESI'), ded(d, 'Professional'), ded(d, 'TDS'), p.deductions, p.net, p.run_status, p.payment_status, p.payment_mode, p.payment_ref]; }) };
+      rows: rows.filter((p) => canSeeEmployee(u, p.employee_id)).map((p) => { if (!canSeeSalary(u, p.employee_id)) return [p.employee_code, p.employee_name, p.branch_name, ...Array(9).fill('Confidential'), p.run_status, p.payment_status, null, null]; const d = JSON.parse(p.data); return [p.employee_code, p.employee_name, p.branch_name, d.attendance.payable, d.attendance.lop, p.gross, ded(d, 'Provident'), ded(d, 'ESI'), ded(d, 'Professional'), ded(d, 'TDS'), p.deductions, p.net, p.run_status, p.payment_status, p.payment_mode, p.payment_ref]; }) };
   }
   if (type === 'audit') {
     if (u.role !== 'super_admin' && u.role !== 'hr') forbid('Only HR and the Super Administrator can export the audit trail.');
-    const rows = all('SELECT * FROM audit_logs WHERE at >= ? AND at < ? ORDER BY id', from, addDays(to, 1));
+    const rows = auditVisible(u, all('SELECT * FROM audit_logs WHERE at >= ? AND at < ? ORDER BY id', from, addDays(to, 1)));
     return { title: `Audit Trail (${from} to ${to})`, columns: ['#', 'Timestamp (UTC)', 'Actor', 'Role', 'Action', 'Entity', 'Entity ID', 'Details', 'Hash'], rows: rows.map((a) => [a.id, a.at, a.actor_name, a.actor_role, a.action, a.entity, a.entity_id, a.details, String(a.hash).slice(0, 16)]) };
   }
   return bad('Unknown report type.');
@@ -1289,10 +1344,10 @@ api.get('/reports/:type', h((req, res) => {
     audit(req.user, 'REPORT_EXPORTED', 'report', String(req.params.type), { rows: rep.rows.length, title: rep.title }, { ip: req.ip });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${rep.title.replace(/[^\w\-]+/g, '_')}.csv"`);
-    res.send('﻿' + [rep.columns, ...rep.rows].map((r) => r.map(csvCell).join(',')).join('\r\n'));
+    res.send('﻿' + [rep.columns, ...rep.rows, [], [SCOPE_STATEMENT]].map((r) => r.map(csvCell).join(',')).join('\r\n'));
     return;
   }
-  res.json({ ...rep, generated_at: now(), generated_by: req.user.name });
+  res.json({ ...rep, scope: SCOPE_STATEMENT, generated_at: now(), generated_by: req.user.name });
 }));
 
 // ───────── AI proxy (key stays on the server) ─────────

@@ -10,6 +10,8 @@ import { HttpError, bad, audit, str, clientIp, loadMatrix, notifyUser } from './
 import type { SessionUser, Req, Handler } from './util.ts';
 import type { Role } from '../shared/collections.ts';
 import { ROLE_HOME } from '../shared/collections.ts';
+import { capsOf } from '../shared/roles.ts';
+import { rolesOf } from './privacy.ts';
 
 // Demo logins (and their demo employee profiles) are off by default. ENABLE_DEMO_ACCOUNTS=true turns them on; DISABLE_DEMO_ACCOUNTS=true always wins.
 // A production server (NODE_ENV=production) or the cloud runtime additionally needs HRMS_ISOLATED_DEMO=true, stating that this
@@ -85,12 +87,13 @@ function verifyJwt(token: string): Record<string, any> | null {
   }
 }
 
-export function sessionUser(userId: string): (SessionUser & { status: string; token_version: number }) | null {
+export function sessionUser(userId: string): (SessionUser & { status: string; token_version: number; owner: boolean }) | null {
   const r = get(`SELECT u.id, u.email, u.role, u.status, u.token_version, u.must_change, u.employee_id, e.name, e.code, e.branch_id, e.designation
     FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = ?`, userId);
   if (!r) return null;
+  const roles = rolesOf(r.id);
   return { id: r.id, email: r.email, role: r.role, employee_id: r.employee_id, name: r.name ?? r.email, code: r.code, branch_id: r.branch_id, designation: r.designation,
-    must_change: !!r.must_change, status: r.status, token_version: r.token_version };
+    must_change: !!r.must_change, status: r.status, token_version: r.token_version, roles, owner: capsOf(roles).has('owner') };
 }
 
 /** Bearer-token guard. Every request re-checks the account status and token version, so revocation is immediate. */
@@ -199,7 +202,10 @@ authRouter.post('/refresh', (req, res) => {
   const valid = row && !row.revoked_at && row.expires_at > now() && crypto.timingSafeEqual(Buffer.from(row.token_hash), Buffer.from(sha(tok)));
   if (!valid) {
     // presenting a revoked (already rotated) token signals theft → revoke the whole family
-    if (row?.revoked_at && clockNow().getTime() - Date.parse(row.revoked_at) > 30e3) run('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', now(), row.user_id);
+    if (row?.revoked_at && clockNow().getTime() - Date.parse(row.revoked_at) > 30e3) run('UPDATE refresh_tokens SET revoked_at = ?, expires_at = min(expires_at, ?) WHERE user_id = ? AND revoked_at IS NULL', now(), now(), row.user_id);
+    // Rotated moments ago by a parallel refresh (another tab, or a page reload racing the old page): the browser already holds the
+    // new cookie, so clearing it here would sign the user out. Answer 409 and let the client retry with the cookie it now has.
+    else if (row?.revoked_at && row.expires_at > now()) throw new HttpError(409, 'Session was refreshed in another tab. Retry.');
     setRefreshCookie(req, res, '', false);
     throw new HttpError(401, 'Not signed in');
   }
@@ -212,7 +218,7 @@ authRouter.post('/refresh', (req, res) => {
 authRouter.post('/logout', (req, res) => {
   csrfCheck(req);
   const [id] = (readRefreshCookie(req) ?? '').split('.');
-  if (id) run('UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', now(), id);
+  if (id) run('UPDATE refresh_tokens SET revoked_at = ?, expires_at = ? WHERE id = ? AND revoked_at IS NULL', now(), now(), id);  // ended, not rotated: never eligible for the parallel-refresh retry
   setRefreshCookie(req, res, '', false);
   res.json({ ok: true });
 });
@@ -261,7 +267,7 @@ authRouter.post('/reset', (req, res) => {
   tx(() => {
     run('UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change = 0 WHERE id = ?', hashPassword(pw), row!.user_id);
     run('UPDATE password_resets SET used_at = ? WHERE id = ?', now(), id);
-    run('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', now(), row!.user_id);
+    run('UPDATE refresh_tokens SET revoked_at = ?, expires_at = min(expires_at, ?) WHERE user_id = ? AND revoked_at IS NULL', now(), now(), row!.user_id);
     audit(null, 'PASSWORD_RESET', 'user', row!.user_id, {}, { ip: clientIp(req) });
   });
   res.json({ ok: true });
@@ -277,7 +283,7 @@ authRouter.post('/change-password', requireAuth, h((req, res) => {
   const pw = checkPasswordPolicy(req.body?.password);
   tx(() => {
     run('UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change = 0 WHERE id = ?', hashPassword(pw), req.user.id);
-    run('UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', now(), req.user.id);
+    run('UPDATE refresh_tokens SET revoked_at = ?, expires_at = min(expires_at, ?) WHERE user_id = ? AND revoked_at IS NULL', now(), now(), req.user.id);
     audit(req.user, 'PASSWORD_CHANGED', 'user', req.user.id, {}, { ip: clientIp(req) });
   });
   res.json(issueSession(req, res, req.user.id, false));

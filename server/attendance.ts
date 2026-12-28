@@ -114,7 +114,7 @@ function flagMissing(emp: Row, row: Row): void {
   run("UPDATE attendance SET status = 'missing_punch', note = TRIM(COALESCE(note, '') || ' Missing punch-out: request an attendance correction.') WHERE id = ?", row.id);
   audit(null, 'MISSING_PUNCH_FLAGGED', 'attendance', row.id, { employee: emp.code, shift_date: row.date, punch_in: row.punch_in }, { branch: emp.branch_id });
   notifyEmployee(emp.id, 'Missing punch-out', `Your punch-in for ${row.date} has no punch-out. Please request an attendance correction.`, '/attendance');
-  notifyApprovers('attendance', emp.branch_id, '-', 'Missing punch-out', `${emp.name} (${emp.code}) has no punch-out for ${row.date}.`, '/attendance');
+  notifyApprovers('attendance', emp.branch_id, '-', 'Missing punch-out', `${emp.name} (${emp.code}) has no punch-out for ${row.date}.`, '/attendance', undefined, emp.id);
 }
 
 /** flag every stale open punch (start-up housekeeping and before payroll); never closes them */

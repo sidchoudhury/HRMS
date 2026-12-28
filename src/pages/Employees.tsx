@@ -35,7 +35,7 @@ export function Employees() {
     e.preventDefault();
     setBusy(true);
     try {
-      if (form.id) { await api.patch(`/employees/${form.id}`, form); toast('Employee updated.'); }
+      if (form.id) { const { monthly_gross: mg, ...rest } = form as any; await api.patch(`/employees/${form.id}`, (form as any).salary_restricted ? rest : { ...rest, monthly_gross: mg }); toast('Employee updated.'); }
       else {
         const r = await api.post('/employees', form);
         setSecret({ name: r.name, code: r.code, email: r.email, pw: r.temp_password });
@@ -79,7 +79,7 @@ export function Employees() {
                 <td className="td">{e.branch_name}<p className="muted text-xs">{e.branch_code}</p></td>
                 <td className="td">{e.manager_name ?? '—'}</td>
                 <td className="td whitespace-nowrap">{fmtDate(e.doj)}</td>
-                <td className="td tabular-nums">{e.redacted ? <span className="muted inline-flex items-center gap-1 text-xs"><EyeOff className="size-3.5" />Restricted</span> : inr(e.monthly_gross)}</td>
+                <td className="td tabular-nums">{e.redacted || e.salary_restricted ? <span className="muted inline-flex items-center gap-1 text-xs"><EyeOff className="size-3.5" />{e.salary_restricted ? 'Confidential' : 'Restricted'}</span> : inr(e.monthly_gross)}</td>
                 <td className="td text-xs">{e.role ? ROLE_LABEL[e.role as keyof typeof ROLE_LABEL] : '—'}{e.account_status === 'pending' && <Badge status="pending" />}</td>
                 <td className="td"><Badge status={e.status} /></td>
                 <td className="td"><div className="flex justify-end gap-1">
@@ -127,7 +127,8 @@ export function Employees() {
                 <Field label="Employment type"><select className="input" {...bind('employment_type')}>{['Full-time', 'Part-time', 'Contract', 'Intern'].map((o) => <option key={o}>{o}</option>)}</select></Field>
                 <Field label="Portal role" hint={user!.role !== 'super_admin' ? 'HR / Finance / Admin roles are granted by the Super Administrator.' : undefined}>
                   <select className="input" disabled={self || (form.id && !grantable.includes(form.role))} {...bind('role')}>{(grantable.includes(form.role) ? grantable : [form.role]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r as keyof typeof ROLE_LABEL]}</option>)}</select></Field>
-                <Field label="Monthly gross salary (₹)" required><input className="input" type="number" min={0} required disabled={self} {...bind('monthly_gross')} /></Field>
+                {form.salary_restricted ? <Field label="Monthly gross salary (₹)" hint="Confidential salary: kept unchanged when you save. Only the owner or a Confidential Payroll Officer can change it."><input className="input" disabled placeholder="Confidential" /></Field>
+                  : <Field label="Monthly gross salary (₹)" required><input className="input" type="number" min={0} required disabled={self} {...bind('monthly_gross')} /></Field>}
                 <Field label="Notice period (days)"><input className="input" type="number" min={0} max={180} disabled={self} {...bind('notice_days')} /></Field>
               </div></fieldset>
             <fieldset><legend className="mb-2 text-xs font-extrabold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">Statutory & bank <span className="muted font-medium normal-case">— normally filled automatically when HR verifies KYC in Onboarding</span></legend>

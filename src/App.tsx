@@ -26,6 +26,7 @@ import Reports from './pages/Reports.tsx';
 import Copilot from './pages/Copilot.tsx';
 import Permissions from './pages/Permissions.tsx';
 import Settings from './pages/Settings.tsx';
+import OwnerConsole from './pages/Owner.tsx';
 import MobileApp from './mobile/MobileApp.tsx';
 import { preferMobile } from './mobile/prefer.ts';
 
@@ -56,6 +57,7 @@ const ROUTES: [string, string, ReactNode][] = [
   ['/announcements', 'announcements', <S.Announcements />], ['/celebrations', 'celebrations', <Celebrations />], ['/travel-meetings', 'travel_meetings', <S.TravelMeetings />],
   ['/helpdesk', 'helpdesk', <S.Helpdesk />], ['/exit', 'exit', <S.Exit />],
   ['/reports', 'reports', <Reports />], ['/copilot', 'copilot', <Copilot />], ['/permissions', 'permissions', <Permissions />], ['/settings', 'settings', <Settings />],
+  ['/owner', 'owner', <OwnerConsole />],
 ];
 
 export default function App() {
@@ -70,6 +72,8 @@ export default function App() {
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to={home} replace />} />
         {Object.values(ROLE_HOME).map((p) => <Route key={p} path={p} element={<RoleDashboard />} />)}
+        {/* short interface entry points; the original dashboard routes stay unchanged */}
+        {([['/hr', '/hr-dashboard'], ['/manager', '/manager-dashboard'], ['/employee', '/employee-dashboard']] as const).map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace />} />)}
         {ROUTES.map(([path, module, el]) => <Route key={path} path={path} element={<Guard module={module}>{el}</Guard>} />)}
         <Route path="*" element={<div className="card"><Empty title="Page not found" hint="Use the sidebar to navigate to a module." /></div>} />
       </Route>
