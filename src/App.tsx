@@ -15,6 +15,8 @@ import Recruitment from './pages/Recruitment.tsx';
 import * as S from './pages/Simple.tsx';
 import Letters from './pages/Letters.tsx';
 import Dossier from './pages/Dossier.tsx';
+import ThirdParty from './pages/ThirdParty.tsx';
+import ToolsLab from './pages/ToolsLab.tsx';
 import { Attendance, Kiosk } from './pages/Attendance.tsx';
 import Leave from './pages/Leave.tsx';
 import ShiftsHolidays from './pages/ShiftsHolidays.tsx';
@@ -52,11 +54,11 @@ const ROUTES: [string, string, ReactNode][] = [
   ['/org-chart', 'org_chart', <OrgChart />], ['/masters', 'masters', <Masters />],
   ['/onboarding', 'onboarding', <Onboarding />], ['/provisioning', 'provisioning', <Probation />],
   ['/recruitment', 'recruitment', <Recruitment />], ['/performance', 'performance', <S.Performance />], ['/training', 'training', <S.Training />],
-  ['/letters', 'letters', <Letters />], ['/dossier', 'dossier', <Dossier />], ['/third-party', 'third_party', <S.ThirdParty />],
+  ['/letters', 'letters', <Letters />], ['/dossier', 'dossier', <Dossier />], ['/third-party', 'third_party', <ThirdParty />],
   ['/attendance', 'attendance', <Attendance />], ['/leave', 'leave', <Leave />], ['/shifts-holidays', 'shifts_holidays', <ShiftsHolidays />],
   ['/kiosk', 'kiosk', <Kiosk />], ['/gate-pass', 'gate_pass', <GatePass />], ['/rules', 'rules', <S.Rules />],
   ['/activity', 'activity', <S.ActivityMonitoring />], ['/site-visits', 'site_visits', <S.SiteVisits />], ['/gps', 'gps', <Gps />],
-  ['/tasks', 'tasks', <Tasks />], ['/tools-lab', 'tools_lab', <S.ToolsLab />], ['/assets', 'assets', <S.Assets />],
+  ['/tasks', 'tasks', <Tasks />], ['/tools-lab', 'tools_lab', <ToolsLab />], ['/assets', 'assets', <S.Assets />],
   ['/payroll', 'payroll', <Payroll />], ['/expenses-loans', 'expenses_loans', <S.ExpensesLoans />], ['/travel-claims', 'travel_claims', <S.TravelClaims />], ['/fnf', 'fnf', <Fnf />],
   ['/announcements', 'announcements', <S.Announcements />], ['/celebrations', 'celebrations', <Celebrations />], ['/travel-meetings', 'travel_meetings', <S.TravelMeetings />],
   ['/helpdesk', 'helpdesk', <S.Helpdesk />], ['/exit', 'exit', <S.Exit />],
