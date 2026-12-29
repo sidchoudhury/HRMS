@@ -953,44 +953,7 @@ api.post('/fnf', h((req, res) => {
   res.status(201).json({ id: rec.id });
 }));
 
-// ───────── GPS telemetry ─────────
-function distanceM(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371000, toRad = (d: number) => (d * Math.PI) / 180;
-  const a = Math.sin(toRad(lat2 - lat1) / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(toRad(lng2 - lng1) / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-api.post('/gps/pings', h((req, res) => {
-  const u = req.user;
-  need(u, 'gps', 'create');
-  const e = selfEmp(u);
-  const lat = Number(req.body?.lat), lng = Number(req.body?.lng);
-  if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) bad('Invalid coordinates.');
-  const b = get('SELECT * FROM branches WHERE id = ?', e.branch_id)!;
-  const dist = Math.round(distanceM(lat, lng, b.lat, b.lng));
-  const inside = dist <= b.geofence_m ? 1 : 0;
-  const last = get('SELECT inside FROM gps_pings WHERE employee_id = ? ORDER BY id DESC LIMIT 1', e.id);
-  run('INSERT INTO gps_pings (employee_id, lat, lng, accuracy, at, inside) VALUES (?,?,?,?,?,?)', e.id, lat, lng, Number(req.body?.accuracy) || null, now(), inside);
-  let event: string | null = null;
-  if (last && last.inside !== inside) {
-    event = inside ? 'ENTER' : 'EXIT';
-    insertRecord(COLLECTION_MAP['geofence-events'], { branch_id: e.branch_id, employee_id: e.id, created_by: u.id, data: { event, branch_name: b.name, at: now(), distance_m: dist } });
-  }
-  res.status(201).json({ inside: !!inside, distance_m: dist, branch: b.name, event });
-}));
-api.get('/gps/latest', h((req, res) => {
-  need(req.user, 'gps', 'view');
-  const sc = empScopeSql(req.user, 'e', req.query.branch);
-  res.json(all(`SELECT g.employee_id, g.lat, g.lng, g.accuracy, g.at, g.inside, e.name, e.code, e.designation, b.name AS branch_name FROM gps_pings g JOIN employees e ON e.id = g.employee_id JOIN branches b ON b.id = e.branch_id
-    WHERE g.id IN (SELECT max(id) FROM gps_pings GROUP BY employee_id) AND ${sc.sql} ORDER BY g.at DESC`, ...sc.params));
-}));
-api.get('/gps/history', h((req, res) => {
-  need(req.user, 'gps', 'view');
-  const e = scopedEmployee(req.user, String(req.query.employee_id ?? req.user.employee_id ?? ''));
-  const date = isDate(req.query.date) ? req.query.date : ist().date;
-  const from = new Date(Date.parse(date + 'T00:00:00Z') - 5.5 * 3600e3).toISOString();
-  const to = new Date(Date.parse(date + 'T00:00:00Z') + 18.5 * 3600e3).toISOString();
-  res.json(all('SELECT lat, lng, accuracy, at, inside FROM gps_pings WHERE employee_id = ? AND at >= ? AND at < ? ORDER BY id', e.id, from, to));
-}));
+// ───────── GPS telemetry: see server/gps.ts (tracking sessions, pings, routes, geofences) ─────────
 
 // ───────── Celebrations / search / notifications ─────────
 api.get('/celebrations', h((req, res) => {
