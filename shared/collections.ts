@@ -342,7 +342,8 @@ export const COLLECTIONS: CollectionDef[] = [
   },
   {
     name: 'geofence-events', label: 'Geofence Events', singular: 'Geofence Event', module: 'gps', owner: 'required', noCreate: true,
-    fields: [s('event', 'Event', ['ENTER', 'EXIT'], { table: true }), t('branch_name', 'Branch geofence', { table: true }), t('at', 'Time', { table: true }), n('distance_m', 'Distance from branch (m)', { table: true })],
+    fields: [s('event', 'Event', ['ENTER', 'EXIT'], { table: true }), t('branch_name', 'Geofence (branch or site)', { table: true }), s('kind', 'Geofence type', ['branch', 'site'], { table: true }),
+      t('at', 'Time', { table: true }), n('distance_m', 'Distance from geofence centre (m)', { table: true }), t('session_id', 'Tracking session')],
   },
 
   // ───────── Projects & Lab ─────────
