@@ -107,6 +107,13 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
   next();
 }
 
+/** Mandatory first-login password change: a temporary (administrator-issued) password unlocks nothing but changing it. */
+export const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED';
+export function requirePasswordChanged(req: Request, _res: Response, next: NextFunction): void {
+  if ((req as Req).user?.must_change) throw new HttpError(403, 'You are signed in with a temporary password. Change your password to continue.', PASSWORD_CHANGE_REQUIRED);
+  next();
+}
+
 // ───────── Refresh tokens: HttpOnly SameSite cookie, rotated, revocable ─────────
 const COOKIE = 'zkc_rt';
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');

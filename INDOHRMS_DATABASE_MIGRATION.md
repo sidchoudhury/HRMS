@@ -20,6 +20,15 @@
   2. Turn off automatic preview deployments for this project.
   3. Explicitly approve migration 5 on live data. It is additive, and a `premigrate5` backup is taken automatically.
 
+## Migration 7: User & Access Management
+- **Additive only:**
+  - New table `user_access` (user_id, branch_ids JSON or null, front_desk flag, front_desk_branches JSON, updated_by, updated_at). It is empty after migrating.
+  - `custom_roles` gains `active` (default 1, so every existing role stays active), `updated_at` and `updated_by`.
+- **No access changes:** there are no rows in `user_access`, so everyone keeps their legacy access (profile, business roles, own-branch rules), and nobody is a Front Desk operator until an administrator opts them in. No user, password, role or assignment is changed.
+- **Behaviour change without a data change:** accounts already marked `must_change = 1` (temporary passwords) must now change it before any other API works. Sign-in, change-password, profile and sign-out still work.
+- **Rollback:** `down` drops `user_access`, drops the three new `custom_roles` columns, and removes the `schema_migrations` row for 7.
+- **Backup:** runs after the automatic `premigrate7` backup.
+
 ## Migration 6: custom roles (Create New Role)
 - **Additive only:** one new table, `custom_roles` (key, name, normalised unique name, description, allowed permissions as JSON, creator, time).
 - **No access changes:** no existing table or row is changed, and nobody is assigned a role.

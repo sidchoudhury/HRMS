@@ -5,7 +5,7 @@ import { COLLECTIONS } from '../shared/collections.ts';
 import type { CollectionDef, FieldDef, TransitionDef } from '../shared/collections.ts';
 import { all, get, run, now, uid, tx } from './db.ts';
 import type { Row } from './db.ts';
-import { HttpError, bad, forbid, notFound, can, need, isGlobal, empRow, audit, ist, isDate, isMonth, isTime, addDays, notifyApprovers, notifyEmployee, SELF_APPROVAL, str } from './util.ts';
+import { HttpError, bad, forbid, notFound, can, need, isGlobal, empRow, audit, ist, isDate, isMonth, isTime, addDays, notifyApprovers, notifyEmployee, SELF_APPROVAL, str, restrictedBranches } from './util.ts';
 import type { SessionUser, Req, Handler } from './util.ts';
 import { canSeeEmployee } from './privacy.ts';
 import { prepareLeave, deductLeave, restoreLeave, validatePayment, recs } from './domain.ts';
@@ -79,6 +79,11 @@ function canSee(u: SessionUser, def: CollectionDef, r: Rec): boolean {
     // grievances stay confidential between the employee, HR and the Super Administrator
     return !(def.name === 'tickets' && r.data.category === 'Grievance' && u.role === 'finance');
   }
+  const rb = restrictedBranches(u);   // company-wide profile narrowed to some branches by User & Access Management
+  if (rb) {
+    if (def.name === 'tickets' && r.data.category === 'Grievance' && u.role === 'finance') return false;
+    return def.owner ? !!r.branch_id && rb.includes(r.branch_id) : !r.branch_id || rb.includes(r.branch_id);
+  }
   if (u.role === 'manager') {
     if (def.name === 'tickets' && r.data.category === 'Grievance') return false;
     return def.owner ? r.branch_id === u.branch_id : !r.branch_id || r.branch_id === u.branch_id;
@@ -88,6 +93,8 @@ function canSee(u: SessionUser, def: CollectionDef, r: Rec): boolean {
 /** may act on this record as approver / editor (beyond merely seeing it) */
 function inActScope(u: SessionUser, r: Rec): boolean {
   if (isGlobal(u)) return true;
+  const rb = restrictedBranches(u);
+  if (rb) return !!r.branch_id && rb.includes(r.branch_id);
   if (u.role === 'manager') return !!r.branch_id && r.branch_id === u.branch_id;
   return isMine(u, r);
 }

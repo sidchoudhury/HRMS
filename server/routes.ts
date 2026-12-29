@@ -6,7 +6,7 @@ import { GoogleGenAI } from '@google/genai';
 import { erpStatus, pullFromErp } from './erp.ts';
 import { all, get, run, now, uid, tx, getSetting, setSetting, createBackup, listBackups, restoreBackup, backupPath } from './db.ts';
 import type { Row } from './db.ts';
-import { HttpError, bad, forbid, notFound, can, need, isGlobal, seesSensitive, empRow, inEmpScope, scopedEmployee, empScopeSql, redactEmployee, audit, verifyAuditChain,
+import { HttpError, bad, forbid, notFound, can, need, isGlobal, branchAllowed, frontDeskCovers, seesSensitive, empRow, inEmpScope, scopedEmployee, empScopeSql, redactEmployee, audit, verifyAuditChain,
   ist, isDate, isMonth, addDays, str, loadMatrix, saveMatrix, permissionsFor, notifyUser, notifyEmployee, SELF_APPROVAL, round2, monthDays } from './util.ts';
 import type { Req, Handler, SessionUser } from './util.ts';
 import { hashPassword, tempPassword, sendMail } from './auth.ts';
@@ -20,7 +20,7 @@ import { listRules, reviewRule, addRuleVersion } from './statutory.ts';
 import { payrollJournal, postPayrollJournal, postingsFor } from './journal.ts';
 import { punchWithPhoto, policyFor } from './photos.ts';
 import { privacyCtx, privacySql, salaryVisibleSql, canSeeEmployee, canSeeSalary, guardSlip, logSensitiveAccess } from './privacy.ts';
-import { listCustomRoles, createCustomRole } from './customRoles.ts';
+import { listCustomRoles, createCustomRole, updateCustomRole, setCustomRoleActive } from './customRoles.ts';
 import { SCOPE_STATEMENT } from '../shared/roles.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
@@ -28,13 +28,16 @@ export const api = express.Router();
 
 // ───────── Meta / RBAC ─────────
 api.get('/meta', h((req, res) => {
-  res.json({ permissions: permissionsFor(req.user), branches: all('SELECT * FROM branches WHERE active = 1 ORDER BY name').filter((b) => isGlobal(req.user) || b.id === req.user.branch_id), company: getSetting('company', {}), today: ist().date,
+  res.json({ permissions: permissionsFor(req.user), branches: all('SELECT * FROM branches WHERE active = 1 ORDER BY name').filter((b) => branchAllowed(req.user, b.id)), company: getSetting('company', {}), today: ist().date,
     banks: all('SELECT code, name FROM banks WHERE active = 1 ORDER BY name') });
 }));
 api.get('/permissions', h((req, res) => { need(req.user, 'permissions', 'view'); res.json({ matrix: loadMatrix(), modules: MODULES, roles: ROLES, custom_roles: listCustomRoles() }); }));
 // Custom roles: listed to anyone who may view Role Permissions, created only by those who may edit them (server/customRoles.ts)
 api.get('/roles/custom', h((req, res) => { need(req.user, 'permissions', 'view'); res.json(listCustomRoles()); }));
 api.post('/roles/custom', h((req, res) => { res.status(201).json(createCustomRole(req.user, req.body, req.ip)); }));
+api.patch('/roles/custom/:key', h((req, res) => { res.json(updateCustomRole(req.user, String(req.params.key), req.body, req.ip)); }));
+api.post('/roles/custom/:key/deactivate', h((req, res) => { res.json(setCustomRoleActive(req.user, String(req.params.key), false, req.ip)); }));
+api.post('/roles/custom/:key/activate', h((req, res) => { res.json(setCustomRoleActive(req.user, String(req.params.key), true, req.ip)); }));
 api.put('/permissions', h((req, res) => {
   need(req.user, 'permissions', 'edit');
   const before = loadMatrix();
@@ -710,7 +713,7 @@ function kioskEmployee(u: SessionUser, code: unknown): Row {
   need(u, 'kiosk', 'create');
   const e = get('SELECT * FROM employees WHERE upper(code) = ?', str(code, 20).toUpperCase());
   if (!e || e.status === 'exited' || !canSeeEmployee(u, e.id)) notFound('No active employee with this Employee ID.');
-  if (!inEmpScope(u, e)) forbid('This employee belongs to another branch.');
+  if (!inEmpScope(u, e) && !frontDeskCovers(u, e!.branch_id)) forbid('This employee belongs to another branch.');
   return e!;
 }
 api.get('/attendance/kiosk/lookup', h((req, res) => {

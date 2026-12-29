@@ -15,7 +15,7 @@ export const CUSTOM_ROLE_MODULES = MODULES.filter((m) => !FIXED_MODULES.includes
 export const ROLE_NAME_MAX = 50;
 export const ROLE_DESCRIPTION_MAX = 300;
 
-export interface CustomRole { key: string; name: string; description: string; permissions: Record<string, string[]>; created_at: string; created_by_name?: string | null }
+export interface CustomRole { key: string; name: string; description: string; permissions: Record<string, string[]>; created_at: string; created_by_name?: string | null; active: boolean; holders: number; updated_at?: string | null }
 
 /** Comparison form of a role name: case, spaces and punctuation are ignored ("Site  Auditor" = "site-auditor") */
 export const normRoleName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');

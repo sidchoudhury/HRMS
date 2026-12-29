@@ -19,7 +19,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { all, get, run, now, uid, tx, getSetting, setSetting } from './db.ts';
 import type { Row } from './db.ts';
-import { bad, forbid, notFound, can, need, empRow, inEmpScope, empScopeSql, audit, str, notifyApprovers, notifyEmployee, SELF_APPROVAL, isDate } from './util.ts';
+import { bad, forbid, notFound, can, need, empRow, inEmpScope, frontDeskCovers, empScopeSql, audit, str, notifyApprovers, notifyEmployee, SELF_APPROVAL, isDate } from './util.ts';
 import type { Req, Handler, SessionUser } from './util.ts';
 import { checkImage, LIMITS } from './images.ts';
 import type { CheckedImage } from './images.ts';
@@ -177,7 +177,7 @@ photoRouter.post('/photos/capture-token', h((req, res) => {
   if (req.body?.employee_id && req.body.employee_id !== u.employee_id) {   // front-desk kiosk captures for the employee at the desk
     need(u, 'kiosk', 'create');
     const e = empRow(String(req.body.employee_id));
-    if (!e || !inEmpScope(u, e)) forbid('This employee belongs to another branch.');
+    if (!e || (!inEmpScope(u, e) && !frontDeskCovers(u, e.branch_id))) forbid('This employee belongs to another branch.');
     res.json(issueToken(u, e!.id, purpose));
     return;
   }

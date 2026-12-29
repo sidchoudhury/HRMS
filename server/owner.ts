@@ -220,7 +220,7 @@ ownerRouter.get('/owner/roles', h((req, res) => {
     .filter((x) => !x.employee_id || !ctx.hidden.has(x.employee_id));
   const roles = all('SELECT id, user_id, role, granted_at, note FROM user_roles WHERE revoked_at IS NULL');
   // custom roles join the catalogue; they fit any access profile because they can only narrow it
-  const custom = listCustomRoles().map((c) => ({ key: c.key, label: c.name, base: null, caps: [], custom: true, description: c.description }));
+  const custom = listCustomRoles().map((c) => ({ key: c.key, label: c.name, base: null, caps: [], custom: true, description: c.description, active: c.active }));
   res.json({ catalogue: [...BUSINESS_ROLES, ...custom], users: users.map((x) => ({ ...x, business_roles: roles.filter((r) => r.user_id === x.id) })) });
 }));
 ownerRouter.post('/owner/roles', h((req, res) => {
@@ -229,6 +229,7 @@ ownerRouter.post('/owner/roles', h((req, res) => {
   const cr = BUSINESS_ROLE.has(role) ? null : customRole(role);
   const def = BUSINESS_ROLE.get(role) ?? (cr ? { key: cr.key, label: cr.name, base: null, caps: [], privileged: false } : undefined);
   if (!def) bad('Unknown business role.');
+  if (cr && !cr.active) bad(`“${cr.name}” is deactivated and cannot be assigned.`);
   if (def!.privileged) requireStepUp(u);
   else if (!isOwner(u) && u.role !== 'super_admin') forbid('Only the owner or the Technical Administrator can assign business roles.');
   const target = get("SELECT id, role FROM users WHERE id = ? AND status = 'active'", userId);
