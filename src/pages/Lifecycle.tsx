@@ -4,6 +4,7 @@ import { api, fileToDataUrl, openFile } from '../lib/api.ts';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtDateTime } from '../lib/format.ts';
 import { Avatar, Badge, Bar, Button, Card, CardHeader, Empty, ErrorBox, Field, Info, Modal, PageHeader, PrintButton, Printable, Spinner, Table, Tabs } from '../components/ui.tsx';
+import { BankNameInput, onIfscChange } from '../components/BankField.tsx';
 
 function useLifecycle(kind: 'onboarding' | 'provisioning') {
   const { user, can } = useAuth();
@@ -114,7 +115,7 @@ function JoiningForm({ d, id, editable, onSaved }: { d: any; id: string; editabl
 
 export function Onboarding() {
   const { can } = useAuth();
-  const { employees, company, banks } = useApp();
+  const { employees, company } = useApp();
   const { toast, fail } = useToast();
   const { list, setSel, id, detail, selfOnly } = useLifecycle('onboarding');
   const d = detail.data;
@@ -287,11 +288,9 @@ export function Onboarding() {
             {up.type === 'aadhaar' && <Field label="Aadhaar number" required hint="12 digits"><input className="input" required inputMode="numeric" maxLength={12} value={up.doc_number} onChange={(e) => setUp({ ...up, doc_number: e.target.value })} /></Field>}
             {up.type === 'pan' && <Field label="PAN" required hint="Format ABCDE1234F"><input className="input uppercase" required maxLength={10} value={up.doc_number} onChange={(e) => setUp({ ...up, doc_number: e.target.value.toUpperCase() })} /></Field>}
             {up.type === 'bank' && <>
-              <Field label="Bank name" required>{banks.length
-                ? <select className="input" required value={up.bank_name} onChange={(e) => setUp({ ...up, bank_name: e.target.value })}><option value="">Select bank</option>{banks.map((b) => <option key={b.code} value={b.name}>{b.name}</option>)}</select>
-                : <input className="input" required value={up.bank_name} onChange={(e) => setUp({ ...up, bank_name: e.target.value })} />}</Field>
-              <Field label="Account number" required><input className="input" required inputMode="numeric" maxLength={18} value={up.doc_number} onChange={(e) => setUp({ ...up, doc_number: e.target.value })} /></Field>
-              <Field label="IFSC" required><input className="input uppercase" required maxLength={11} value={up.ifsc} onChange={(e) => setUp({ ...up, ifsc: e.target.value.toUpperCase() })} /></Field>
+              <Field label="IFSC" required hint="11 characters, printed on the cheque or passbook. The bank is filled in from it."><input aria-label="IFSC" className="input uppercase" required maxLength={11} pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" title="IFSC format: ABCD0123456" value={up.ifsc} onChange={(e) => onIfscChange(e.target.value, up.bank_name, (ifsc, bank_name) => setUp({ ...up, ifsc, bank_name }))} /></Field>
+              <Field label="Bank name" required><BankNameInput required value={up.bank_name} ifsc={up.ifsc} onChange={(v) => setUp({ ...up, bank_name: v })} /></Field>
+              <Field label="Account number" required hint="9 to 18 digits"><input aria-label="Account number" className="input" required inputMode="numeric" pattern="[0-9]{9,18}" title="9 to 18 digits" maxLength={18} value={up.doc_number} onChange={(e) => setUp({ ...up, doc_number: e.target.value.replace(/\D/g, '') })} /></Field>
             </>}
             <Field label="File (PDF / PNG / JPEG, max 3 MB)" required><input type="file" required accept="application/pdf,image/png,image/jpeg" className="input" onChange={(e) => setUp({ ...up, file: e.target.files?.[0] ?? null })} /></Field>
           </form>

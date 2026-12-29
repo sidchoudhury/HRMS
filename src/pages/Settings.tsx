@@ -124,7 +124,7 @@ function Banks() {
   return (
     <>
       <ErpCard onSynced={() => { reload(); reloadMeta(); }} />
-      <Card className="overflow-hidden" data-testid="bank-master"><CardHeader icon={Landmark} title="Bank master" subtitle="Synced from the ERP — view only. Used for employee bank details and salary payments." actions={<Badge tone="neutral" label="Managed in ERP" />} />
+      <Card className="overflow-hidden" data-testid="bank-master"><CardHeader icon={Landmark} title="Bank master" subtitle="The company's own bank accounts, synced from the ERP — view only. Used for salary payments. Employees can bank with any bank; these names are also offered when entering employee bank details." actions={<Badge tone="neutral" label="Managed in ERP" />} />
         {!data ? <Spinner /> : !data.length ? <Empty icon={Landmark} title="No banks received yet" hint="Banks are created in the ERP. They appear here after the next ERP sync." /> : (
           <Table head={['Code', 'Bank', 'Bank branch', 'IFSC', 'Company account', 'Status']}>{data.map((b) => (
             <tr key={b.id}><td className="td font-mono text-xs">{b.code}</td><td className="td font-semibold">{b.name}</td><td className="td">{b.branch_name || '—'}</td><td className="td font-mono text-xs">{b.ifsc || '—'}</td><td className="td font-mono text-xs">{b.account_no || '—'}</td>
