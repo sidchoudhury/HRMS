@@ -79,7 +79,7 @@ export function Providers({ children }: { children: ReactNode }) {
     restored.current = true;
     refreshSession().then((s) => { if (s) applySession(s); }).finally(() => setReady(true));
   }, [applySession]);
-  useEffect(() => { if (user) reloadMeta().catch(() => {}); }, [user?.id, reloadMeta]); // eslint-disable-line
+  useEffect(() => { if (user && !user.must_change) reloadMeta().catch(() => {}); }, [user?.id, user?.must_change, reloadMeta]); // eslint-disable-line
 
   const login = useCallback(async (identifier: string, password: string, remember: boolean) => {
     const s = await api.post('/auth/login', { identifier, password, remember });
@@ -97,7 +97,8 @@ export function Providers({ children }: { children: ReactNode }) {
   const auth = useMemo<AuthCtx>(() => ({
     user, ready, permissions, home, login, logout, applySession,
     // 'owner' is not a matrix module: it follows the Business Owner / Authorized Director role (the server enforces it again)
-    can: (m, a = 'view') => (m === 'owner' ? !!user?.owner : permissions[m]?.includes(a) ?? false),
+    // 'user_admin' (User & Access Management) belongs to Technical Super Administrators, independent of the Owner Console
+    can: (m, a = 'view') => (m === 'owner' ? !!user?.owner : m === 'user_admin' ? user?.role === 'super_admin' : permissions[m]?.includes(a) ?? false),
     isGlobal: !!user && ['super_admin', 'hr', 'finance'].includes(user.role),
   }), [user, ready, permissions, home, login, logout, applySession]);
   const app = useMemo<AppCtx>(() => ({

@@ -1,5 +1,5 @@
 import { GitFork, ListTree, LayoutDashboard, Users, Network, UserPlus, PackageCheck, Briefcase, Target, GraduationCap, FileText, Contact, HardHat, Clock, CalendarDays, CalendarClock, MonitorSmartphone,
-  DoorOpen, Scale, Activity, MapPinned, Satellite, KanbanSquare, Zap, Laptop, IndianRupee, Wallet, Plane, Calculator, Megaphone, PartyPopper, Handshake, LifeBuoy, LogOut, BarChart3, Sparkles, ShieldCheck, Settings, Crown } from 'lucide-react';
+  DoorOpen, Scale, Activity, MapPinned, Satellite, KanbanSquare, Zap, Laptop, IndianRupee, Wallet, Plane, Calculator, Megaphone, PartyPopper, Handshake, LifeBuoy, LogOut, BarChart3, Sparkles, ShieldCheck, Settings, Crown, UserCog } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { Role } from '../shared/collections.ts';
 import { ROLE_HOME } from '../shared/collections.ts';
@@ -65,6 +65,7 @@ export function buildNav(role: Role): NavSection[] {
       { label: 'Owner Console', path: '/owner', module: 'owner', icon: Crown },
       { label: 'Reports & Export Manager', path: '/reports', module: 'reports', icon: BarChart3 },
       { label: 'INDO HR Copilot', path: '/copilot', module: 'copilot', icon: Sparkles, badge: 'AI' },
+      { label: 'User & Access Management', path: '/user-access', module: 'user_admin', icon: UserCog },
       { label: 'Role Permissions', path: '/permissions', module: 'permissions', icon: ShieldCheck },
       { label: 'System Settings', path: '/settings', module: 'settings', icon: Settings },
     ] },

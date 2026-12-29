@@ -31,13 +31,13 @@ test('previous-version database upgrades with a backup, keeps every row and tota
     ALTER TABLE attendance DROP COLUMN out_accuracy; ALTER TABLE attendance DROP COLUMN photo_status; ALTER TABLE attendance DROP COLUMN photo_exception;
     DROP TABLE sensitive_access_log; DROP TABLE owner_stepups; DROP TABLE privacy_changes; DROP TABLE employee_access_grants; DROP TABLE user_roles;
     DROP INDEX employees_privacy; ALTER TABLE employees DROP COLUMN app_access; ALTER TABLE employees DROP COLUMN privacy_level;
-    DROP TABLE custom_roles;`);
+    DROP TABLE custom_roles; DROP TABLE user_access;`);
   const before = counts(db), totals = money(db);
   db.close();
 
   await srv.restart();
   db = new DatabaseSync(file, { readOnly: true });
-  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7]);
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('attendance') WHERE name = 'shift_start'").get());
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('branches') WHERE name = 'timezone'").get());
   assert.equal(db.prepare("SELECT count(*) c FROM statutory_rules WHERE status = 'unreviewed'").get().c, 5, 'statutory rules seeded as unreviewed');

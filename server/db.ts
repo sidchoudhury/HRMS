@@ -203,6 +203,21 @@ export const MIGRATIONS: { version: number; name: string; up: string; down?: str
     DROP TABLE IF EXISTS custom_roles;
     DELETE FROM schema_migrations WHERE version = 6;
   ` },
+  { version: 7, name: 'user & access management: per-user branch restriction, Front Desk kiosk opt-in, custom role activation (additive; no access changes)', up: `
+    CREATE TABLE IF NOT EXISTS user_access (
+      user_id TEXT PRIMARY KEY REFERENCES users(id), branch_ids TEXT, front_desk INTEGER NOT NULL DEFAULT 0, front_desk_branches TEXT,
+      updated_by TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    ALTER TABLE custom_roles ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE custom_roles ADD COLUMN updated_at TEXT;
+    ALTER TABLE custom_roles ADD COLUMN updated_by TEXT;
+  `, down: `
+    DROP TABLE IF EXISTS user_access;
+    ALTER TABLE custom_roles DROP COLUMN updated_by;
+    ALTER TABLE custom_roles DROP COLUMN updated_at;
+    ALTER TABLE custom_roles DROP COLUMN active;
+    DELETE FROM schema_migrations WHERE version = 7;
+  ` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 function runMigrations(): void {

@@ -95,20 +95,22 @@ function CustomRoles({ edit, creating, setCreating }: { edit: boolean; creating:
           </Table>
         ) : <Empty title="No custom roles yet" hint={edit ? 'Use “Create New Role” to add one.' : undefined} />}
       </Card>
-      {edit && creating && <CreateRole existing={roles} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); list.reload(); announceRolesChanged(); }} />}
+      {edit && creating && <RoleEditor existing={roles} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); list.reload(); announceRolesChanged(); }} />}
     </>
   );
 }
 
-function CreateRole({ existing, onClose, onCreated }: { existing: CustomRole[]; onClose: () => void; onCreated: () => void }) {
+/** Create, edit or duplicate a custom role. Edit keeps the role key (holders keep it); duplicate creates a new role. */
+export function RoleEditor({ existing, onClose, onCreated, mode = 'create', initial }: { existing: CustomRole[]; onClose: () => void; onCreated: () => void; mode?: 'create' | 'edit' | 'duplicate'; initial?: CustomRole }) {
   const { permissions: mine } = useAuth();
   const { toast, fail } = useToast();
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [perms, setPerms] = useState<Record<string, Action[]>>({});   // allowed permissions default to none
+  const [name, setName] = useState(initial ? (mode === 'duplicate' ? `Copy of ${initial.name}`.slice(0, ROLE_NAME_MAX) : initial.name) : '');
+  const [description, setDescription] = useState(initial?.description ?? '');
+  const [perms, setPerms] = useState<Record<string, Action[]>>(() => (initial ? structuredClone(initial.permissions) as Record<string, Action[]> : {}));   // a new role allows nothing
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const problem = roleNameProblem(name) ?? (existing.some((r) => normRoleName(r.name) === normRoleName(name)) ? 'A role with this name already exists.' : null);
+  const problem = roleNameProblem(name) ?? (existing.some((r) => r.key !== (mode === 'edit' ? initial?.key : undefined) && normRoleName(r.name) === normRoleName(name)) ? 'A role with this name already exists.' : null);
+  const empty = !Object.values(perms).some((v) => v.length);
   const held = (mod: string, a: Action) => mine[mod]?.includes(a) ?? false;
   const toggle = (mod: string, a: Action) => setPerms((p) => {
     const cur = new Set(p[mod] ?? []);
@@ -120,15 +122,22 @@ function CreateRole({ existing, onClose, onCreated }: { existing: CustomRole[]; 
     if (problem) return;
     setBusy(true);
     try {
-      const r = await api.post<CustomRole>('/roles/custom', { name, description, permissions: Object.fromEntries(Object.entries(perms).filter(([, v]) => v.length)) });
-      toast(`Role “${r.name}” created. It is not assigned to anyone yet.`);
+      const body = { name, description, permissions: Object.fromEntries(Object.entries(perms).filter(([, v]) => v.length)) };
+      if (mode === 'edit') {
+        const r = await api.patch<CustomRole>(`/roles/custom/${encodeURIComponent(initial!.key)}`, body);
+        toast(`Role “${r.name}” saved.${r.holders ? ` It applies to ${r.holders} holder${r.holders === 1 ? '' : 's'} from their next action.` : ''}`);
+      } else {
+        const r = await api.post<CustomRole>('/roles/custom', mode === 'duplicate' ? { ...body, duplicate_of: initial?.key } : body);
+        toast(`Role “${r.name}” created. It is not assigned to anyone yet.`);
+      }
       onCreated();
     } catch (err) { fail(err); } finally { setBusy(false); }
   };
   const sections = [...new Set(CUSTOM_ROLE_MODULES.map((x) => x.section))];
   return (
-    <Modal open onClose={onClose} size="lg" title="Create New Role" subtitle="New roles start with no permissions. You can only allow actions you hold yourself, and a role never gives anyone more than their access profile allows."
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="create-role" icon={Plus} loading={busy}>Create role</Button></>}>
+    <Modal open onClose={onClose} size="lg" title={mode === 'edit' ? `Edit role: ${initial?.name}` : mode === 'duplicate' ? `Duplicate role: ${initial?.name}` : 'Create New Role'}
+      subtitle={mode === 'create' ? 'New roles start with no permissions. You can only allow actions you hold yourself, and a role never gives anyone more than their access profile allows.' : 'You can only allow actions you hold yourself, and a role never gives anyone more than their access profile allows.'}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" form="create-role" icon={Plus} loading={busy}>{mode === 'edit' ? 'Save role' : 'Create role'}</Button></>}>
       <form id="create-role" onSubmit={submit} className="space-y-4" noValidate>
         <Field label="Role name" required hint={touched && problem ? undefined : `3 to ${ROLE_NAME_MAX} characters. Must be unique; built-in role names are reserved.`}>
           <input className="input" aria-label="Role name" value={name} maxLength={ROLE_NAME_MAX + 10} onChange={(e) => setName(e.target.value)} onBlur={() => setTouched(true)} aria-invalid={touched && !!problem} autoFocus />
@@ -137,6 +146,8 @@ function CreateRole({ existing, onClose, onCreated }: { existing: CustomRole[]; 
         <Field label="Description" hint={`Optional, up to ${ROLE_DESCRIPTION_MAX} characters.`}>
           <textarea className="input" aria-label="Description" rows={2} maxLength={ROLE_DESCRIPTION_MAX} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
+        {mode === 'edit' && !!initial?.holders && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">Held by {initial.holders} user{initial.holders === 1 ? '' : 's'}: changes apply to them from their next action.</p>}
+        {empty && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="empty-role-warning">This role allows no permissions. Anyone holding it keeps only the dashboard and other fixed pages.</p>}
         <div className="max-h-[45vh] overflow-auto rounded-xl border border-slate-100 dark:border-slate-800">
           <table className="w-full min-w-[640px] border-collapse">
             <thead><tr className="sticky top-0 border-b border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-950"><th className="th">Allowed permissions</th>{ACTIONS.map((a) => <th key={a} className="th !text-center">{a}</th>)}</tr></thead>

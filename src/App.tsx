@@ -27,6 +27,8 @@ import Copilot from './pages/Copilot.tsx';
 import Permissions from './pages/Permissions.tsx';
 import Settings from './pages/Settings.tsx';
 import OwnerConsole from './pages/Owner.tsx';
+import UserAccess from './pages/UserAccess.tsx';
+import ForcePasswordChange from './pages/ForcePassword.tsx';
 import MobileApp from './mobile/MobileApp.tsx';
 import { preferMobile } from './mobile/prefer.ts';
 
@@ -58,6 +60,7 @@ const ROUTES: [string, string, ReactNode][] = [
   ['/helpdesk', 'helpdesk', <S.Helpdesk />], ['/exit', 'exit', <S.Exit />],
   ['/reports', 'reports', <Reports />], ['/copilot', 'copilot', <Copilot />], ['/permissions', 'permissions', <Permissions />], ['/settings', 'settings', <Settings />],
   ['/owner', 'owner', <OwnerConsole />],
+  ['/user-access', 'user_admin', <UserAccess />],
 ];
 
 export default function App() {
@@ -65,6 +68,8 @@ export default function App() {
   const loc = useLocation();
   if (!ready) return <div className="flex min-h-screen items-center justify-center"><Spinner label="Restoring your session…" /></div>;
   if (!user) return <Routes><Route path="/login" element={<Login />} /><Route path="*" element={<Navigate to="/login" replace state={{ from: loc.pathname }} />} /></Routes>;
+  // a temporary password must be changed before anything else (the server enforces the same rule)
+  if (user.must_change) return <ForcePasswordChange />;
   return (
     <Routes>
       <Route path="/login" element={<Navigate to={preferMobile() ? '/m' : home} replace />} />
