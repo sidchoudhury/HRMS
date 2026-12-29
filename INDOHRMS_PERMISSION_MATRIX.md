@@ -97,3 +97,25 @@ Access is decided in three layers. All three are enforced on the server; the cli
 | Letters: salary token | only where salary is visible to the viewer (owner privacy honoured) |||||
 | Dossier calendar and extra sections | ✔ | ✔ | own branch | ✔ (per module view) | self |
 | Dossier Change Role | ✔ (opens User & Access) | — | — | — | — |
+
+## Part 2 endpoints
+| Action | Super Admin | HR | Manager | Finance | Employee |
+|---|---|---|---|---|---|
+| Third-party: companies, workers, attendance entry/correction | ✔ | ✔ | view, own branch | view | — |
+| Third-party: approve attendance (never own entry/correction) | ✔ | ✔ | — | — | — |
+| Third-party: payments create / submit / mark paid | ✔ | counts only, no amounts | — | ✔ | — |
+| Third-party: approve payment (never own) | ✔ | — | — | ✔ | — |
+| GPS: start/stop own session (consent + gate pass OUT or site visit) | ✔ | ✔ | ✔ | ✔ | ✔ |
+| GPS: live map, routes, events of others | all | all | own branch / team | — (self only) | — (self only) |
+| GPS: stop another person's session (reason required) | ✔ | ✔ | own branch | — | — |
+| GPS: site geofences | ✔ | ✔ | own branch | — | — |
+| GPS: retention settings, purge expired points | ✔ | — | — | — | — |
+| Onboarding: overview, workflow, documents | ✔ | ✔ | view, own branch | — | self |
+| Onboarding: registration (create employee) | ✔ | ✔ | — | — | — |
+| Onboarding: verify documents, final review approve / return / reject | ✔ | ✔ (never self) | — | — | — |
+| Onboarding: reopen a rejected onboarding | ✔ | — | — | — | — |
+| Onboarding Document Rules: view | ✔ | ✔ | ✔ (read-only) | — | ✔ (read-only, what to upload) |
+| Onboarding Document Rules: change / reset; checklist template | ✔ | ✔ | — | — | — |
+| Joiner awaiting activation | — | — | — | — | own onboarding only (`onboarding` view/create, `provisioning` view); full access after approval |
+| Tools Lab: inventory, custody, calibration, maintenance, audits | ✔ | view | lab in-charge, own branch | view (+ depreciation rate) | own tools, acknowledge handover, tool gate pass |
+| Tools Lab: valuation | ✔ | ✔ | ✔ | ✔ | — |

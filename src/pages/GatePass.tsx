@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { DoorOpen, MapPin, Navigation, Plus, Route } from 'lucide-react';
 import { api } from '../lib/api.ts';
@@ -68,29 +69,21 @@ export default function GatePass() {
   const origin = branches.find((b) => b.id === user?.branch_id);
   const mine = useApi<Rec[]>('/gate-passes', { mine: 1 }, [key]);
   const active = (mine.data ?? []).find((r) => r.status === 'out');
-  const [sharing, setSharing] = useState(false);
+  const navigate = useNavigate();
 
   const pickBranch = (id: string) => { const b = branches.find((x) => x.id === id); if (b) setF({ ...f, destination: b.name, address: b.address, dest_lat: b.lat, dest_lng: b.lng }); };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
     try { await api.post('/gate-passes', { data: f }); toast('Gate pass requested. Your branch manager has been notified.'); setOpen(false); setF({ ...blank, date: today }); setKey((k) => k + 1); } catch (err) { fail(err); } finally { setBusy(false); }
   };
-  const share = () => {
-    if (!navigator.geolocation) { fail(new Error('This browser does not support location sharing.')); return; }
-    setSharing(true);
-    navigator.geolocation.getCurrentPosition(async (p) => {
-      try { const r = await api.post('/gps/pings', { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }); toast(`Location shared — ${r.inside ? 'inside' : `${(r.distance_m / 1000).toFixed(2)} km from`} ${r.branch}.`); setKey((k) => k + 1); } catch (err) { fail(err); } finally { setSharing(false); }
-    }, () => { setSharing(false); fail(new Error('Location permission was denied.')); }, { enableHighAccuracy: true, timeout: 10000 });
-  };
-
   return (
     <>
       <PageHeader title="Staff Movement & Pass" icon={DoorOpen} subtitle="Gate pass workflow: request → Manager / Super Admin approval → departure → return → return verification."
         actions={can('gate_pass', 'create') && <Button icon={Plus} onClick={() => setOpen(true)}>Request Gate Pass</Button>} />
       {active && (
         <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 border-violet-300 p-4 dark:border-violet-700">
-          <div><p className="text-sm font-bold">You are currently out on gate pass {active.data.pass_no}</p><p className="muted text-xs">{active.data.destination} · out since {fmtDateTime(active.data.out_at)}. Share your location so your manager can follow the route.</p></div>
-          <Button variant="secondary" icon={Navigation} loading={sharing} onClick={share}>Share my live location</Button>
+          <div><p className="text-sm font-bold">You are currently out on gate pass {active.data.pass_no}</p><p className="muted text-xs">{active.data.destination} · out since {fmtDateTime(active.data.out_at)}. Start GPS tracking (with your consent) so your manager can follow the route; it stops automatically when you return.</p></div>
+          <Button variant="secondary" icon={Navigation} onClick={() => navigate('/gps')}>Open GPS tracking</Button>
         </Card>
       )}
       <ResourceView collection="gate-passes" hideCreate refreshKey={key} onChanged={() => setKey((k) => k + 1)} extraDetail={(rec) => <RouteMap rec={rec} />}

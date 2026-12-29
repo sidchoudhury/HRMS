@@ -93,3 +93,27 @@ DELETE FROM schema_migrations WHERE version = 5;
 
 ## Part 1 (talent lifecycle): no migration
 No schema change. Probation stage data is stored in `lifecycle.extras.probation`; interviews, offers and résumé references are stored in candidate `records.data`; letter workflow fields are stored in `hr-letters` `records.data`; templates go in the `settings` keys `letter_templates` and `letter_template_history`; résumé files go in the existing private file store under `resumes/`. Existing rows are read as before. Fields are only added when someone acts on a record.
+
+## Part 2: migrations 8–11 (NOT applied to live data)
+Branch `claude/part2-workforce-gps-onboarding-tools`. **Needs explicit owner approval before it touches the live database.** Because preview deployments share the production database (see the warning above), the branch has **not been pushed**: a preview deployment would run these migrations on its first request.
+
+All four are additive. No table is dropped, no column is removed, no row is rewritten. Each runs after an automatic `premigrateN` backup and has a `down` script.
+
+| # | Adds | Notes |
+|---|---|---|
+| 8 | `tp_companies`, `tp_workers`, `tp_status_history`, `tp_attendance`, `tp_attendance_history`, `tp_payments` | Third-party workforce. Kept out of `employees`, `users`, `attendance` and `payslips`. Unique: company code / name / GSTIN, worker code, one attendance row per worker per day, one live payment per company + worker + period. |
+| 9 | `gps_sessions`, `geofences`, `geofence_state`; `gps_pings.session_id` (nullable) + index | Existing pings keep `session_id` NULL and still display in history. |
+| 10 | `onboarding_registrations`; `documents.archived_at`, `documents.archived_reason` (nullable) | Existing documents stay current (NULL). Re-uploads now archive the earlier version instead of deleting it. |
+| 11 | `tool_custody` (one active custody per tool), `tool_audits` | Tools stay in `records` (`lab-tools`); no asset is duplicated. |
+
+Settings keys added on first use (no migration): `onboarding_document_rules`, `onboarding_document_rules_history`, `onboarding_checklist_template`, GPS retention, tools-lab categories and depreciation rate.
+
+**Dry run on a synthetic version-7 database (29 Dec 2026):** `npm run migrate:dry-run -- v7.sqlite`
+- 8, 9, 10, 11 applied to the copy; every existing table kept its row count (employees 9, payslips 9, payroll_runs 1, records 32, lifecycle 9, …).
+- Rollback reversed 11 → 8 and restored every table's rows and columns.
+- Source checksum identical before and after (`ca36f33e…`).
+- `tests/migration.test.mjs` also upgrades a previous-version database through 1–11 and checks payslip totals are unchanged.
+
+**Rollback:** run the `down` scripts (drop the new tables; drop `gps_pings.session_id` and its index; drop the two `documents` columns), or restore `…_premigrate8.sqlite`. Rolling back loses third-party, GPS-session, registration-draft and custody data written after the migration; archived document versions would become current rows again only if restored from backup.
+
+**Before pushing, choose one:** (1) give previews their own database (Neon branch); (2) turn off automatic preview deployments; or (3) explicitly approve migrations 8–11 on live data.

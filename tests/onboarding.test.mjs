@@ -211,7 +211,7 @@ test('four-step registration, Stage 03 / Stage 06 rules, document history, activ
     // payroll before activation leaves the joiner out, and says so
     const fin2 = await srv.login('finance');
     const run1 = await fin2.post('/payroll-runs', { month: '2026-03' });
-    assert.ok([201, 422].includes(run1.status), JSON.stringify(run1.data));
+    assert.equal(run1.status, 201, JSON.stringify(run1.data));
     if (run1.status === 201) {
       const t = typeof run1.data.totals === 'string' ? JSON.parse(run1.data.totals) : run1.data.totals;
       assert.ok(t.awaiting_onboarding_codes.includes(created.data.employee_code), 'payroll lists the joiner as awaiting onboarding');
