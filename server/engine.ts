@@ -10,6 +10,7 @@ import type { SessionUser, Req, Handler } from './util.ts';
 import { canSeeEmployee } from './privacy.ts';
 import { prepareLeave, deductLeave, restoreLeave, validatePayment, recs } from './domain.ts';
 import { applyCorrection, correctionInstants } from './attendance.ts';
+import { checkTool, genericToolTransition } from './toolsShared.ts';
 
 type Rec = Row & { data: Row };
 const parse = (r: Row | undefined): Rec | undefined => (r ? ({ ...r, data: JSON.parse(r.data) } as Rec) : undefined);
@@ -319,6 +320,8 @@ const HOOKS: Record<string, Hooks> = {
     },
   },
   goals: { beforeCreate: (c) => { c.rec.data.progress = c.rec.data.progress ?? 0; } },
+  // Electrical Tools Lab: unique Tool ID / serial with Asset Inventory link; the old issue / return actions keep custody history
+  'lab-tools': { beforeCreate: (c) => checkTool(c.rec), beforeTransition: (c) => genericToolTransition(c.u, c.rec, c.t!.key, c.payload) },
 };
 
 // ───────── Router ─────────
