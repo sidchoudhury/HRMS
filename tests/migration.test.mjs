@@ -31,15 +31,21 @@ test('previous-version database upgrades with a backup, keeps every row and tota
     ALTER TABLE attendance DROP COLUMN out_accuracy; ALTER TABLE attendance DROP COLUMN photo_status; ALTER TABLE attendance DROP COLUMN photo_exception;
     DROP TABLE sensitive_access_log; DROP TABLE owner_stepups; DROP TABLE privacy_changes; DROP TABLE employee_access_grants; DROP TABLE user_roles;
     DROP INDEX employees_privacy; ALTER TABLE employees DROP COLUMN app_access; ALTER TABLE employees DROP COLUMN privacy_level;
-    DROP TABLE custom_roles; DROP TABLE user_access;`);
+    DROP TABLE custom_roles; DROP TABLE user_access;
+    DROP TABLE tp_payments; DROP TABLE tp_attendance_history; DROP TABLE tp_attendance; DROP TABLE tp_status_history; DROP TABLE tp_workers; DROP TABLE tp_companies;
+    DROP TABLE geofence_state; DROP TABLE geofences; DROP INDEX gps_pings_session; ALTER TABLE gps_pings DROP COLUMN session_id; DROP TABLE gps_sessions;
+    DROP TABLE onboarding_registrations; ALTER TABLE documents DROP COLUMN archived_reason; ALTER TABLE documents DROP COLUMN archived_at;
+    DROP TABLE tool_audits; DROP TABLE tool_custody;`);
   const before = counts(db), totals = money(db);
   db.close();
 
   await srv.restart();
   db = new DatabaseSync(file, { readOnly: true });
-  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('attendance') WHERE name = 'shift_start'").get());
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('branches') WHERE name = 'timezone'").get());
+  for (const [table, col] of [['gps_pings', 'session_id'], ['documents', 'archived_at']]) assert.ok(db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col), `${table}.${col} added`);
+  for (const table of ['tp_companies', 'tp_workers', 'tp_attendance', 'tp_payments', 'gps_sessions', 'geofences', 'onboarding_registrations', 'tool_custody', 'tool_audits']) assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), `${table} created`);
   assert.equal(db.prepare("SELECT count(*) c FROM statutory_rules WHERE status = 'unreviewed'").get().c, 5, 'statutory rules seeded as unreviewed');
   const after = counts(db);
   for (const k of Object.keys(before)) if (k !== 'audit_logs') assert.equal(after[k], before[k], `${k} rows preserved`);

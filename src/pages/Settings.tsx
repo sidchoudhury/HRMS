@@ -3,10 +3,11 @@ import { Building2, DatabaseBackup, Landmark, Download, History, Mail, MapPin, R
 import { api, downloadFile } from '../lib/api.ts';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDateTime } from '../lib/format.ts';
+import { DocRulesPanel } from '../components/DocRules.tsx';
 import { Badge, Button, Card, CardHeader, Empty, Field, Modal, PageHeader, Spinner, Table, Tabs } from '../components/ui.tsx';
 import { LeafletMap } from '../components/LeafletMap.tsx';
 
-type Tab = 'company' | 'branches' | 'banks' | 'smtp' | 'backup' | 'audit';
+type Tab = 'company' | 'branches' | 'banks' | 'smtp' | 'backup' | 'audit' | 'docrules';
 
 function ErpCard({ onSynced }: { onSynced: () => void }) {
   const { toast, fail } = useToast();
@@ -194,8 +195,8 @@ export default function Settings() {
   return (
     <>
       <PageHeader title="System Settings" icon={Cog} subtitle="Company, branch and bank masters (synced from the ERP), SMTP email, backups and the audit trail." actions={<span className="muted flex items-center gap-1.5 text-xs"><ShieldCheck className="size-4 text-emerald-600" />Every change here is audited</span>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'company', label: 'Company Master' }, { key: 'branches', label: 'Branch Master' }, { key: 'banks', label: 'Bank Master' }, { key: 'smtp', label: 'SMTP Email' }, { key: 'backup', label: 'Backup & Restore' }, { key: 'audit', label: 'Audit Trail' }]} />
-      {tab === 'company' && <><Company /><CompanyList /></>}{tab === 'branches' && <Branches />}{tab === 'banks' && <Banks />}{tab === 'smtp' && <Smtp />}{tab === 'backup' && <Backups />}{tab === 'audit' && <Audit />}
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'company', label: 'Company Master' }, { key: 'branches', label: 'Branch Master' }, { key: 'banks', label: 'Bank Master' }, { key: 'smtp', label: 'SMTP Email' }, { key: 'docrules', label: 'Onboarding Document Rules' }, { key: 'backup', label: 'Backup & Restore' }, { key: 'audit', label: 'Audit Trail' }]} />
+      {tab === 'company' && <><Company /><CompanyList /></>}{tab === 'branches' && <Branches />}{tab === 'banks' && <Banks />}{tab === 'smtp' && <Smtp />}{tab === 'docrules' && <DocRulesPanel />}{tab === 'backup' && <Backups />}{tab === 'audit' && <Audit />}
     </>
   );
 }

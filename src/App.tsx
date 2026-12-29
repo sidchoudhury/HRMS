@@ -9,7 +9,7 @@ import Login from './pages/Login.tsx';
 import Dashboard from './pages/Dashboard.tsx';
 import { OrgChart, Masters } from './pages/OrgChart.tsx';
 import { Employees, EmployeeMapping } from './pages/Employees.tsx';
-import { Onboarding } from './pages/Lifecycle.tsx';
+import { Onboarding } from './pages/OnboardingHub.tsx';
 import Probation from './pages/Probation.tsx';
 import Recruitment from './pages/Recruitment.tsx';
 import * as S from './pages/Simple.tsx';

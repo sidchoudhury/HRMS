@@ -1,4 +1,5 @@
 // Dedicated workflow APIs: employees, lifecycle, attendance, payroll, GPS, dashboards, reports, settings, AI proxy.
+import { mandatoryDocs, docRules, ruleCounts } from './docRules.ts';
 import express from 'express';
 import type { Request, Response } from 'express';
 import fs from 'node:fs';
@@ -64,7 +65,7 @@ api.get('/companies', h((req, res) => {
   res.json(all('SELECT c.*, (SELECT COUNT(*) FROM branches b WHERE b.company = c.name AND b.active = 1) AS branches FROM companies c ORDER BY c.active DESC, c.name'));
 }));
 /** An employee's salary bank: any bank in India. The ERP Bank master lists the company's own accounts, so it cannot limit this. */
-function checkBank(name: unknown, previous?: unknown): void {
+export function checkBank(name: unknown, previous?: unknown): void {
   if (!name || name === previous) return;
   if (!BANK_NAME_RE.test(String(name).trim())) bad('Enter a valid bank name (2–80 letters, digits, spaces and & . , \' ( ) / -).');
 }
@@ -145,14 +146,18 @@ function cleanEmployee(body: Row, existing?: Row): Row {
   if (!Number.isInteger(e.notice_days) || e.notice_days < 0 || e.notice_days > 180) bad('Notice period must be between 0 and 180 days.');
   return e;
 }
-const DEFAULT_MILESTONES = ['Offer accepted & joining confirmed', 'Joining formalities completed', 'Company induction session', 'HR policy & code of conduct briefing', 'Team & reporting manager introduction', 'HRMS and systems walkthrough'];
-const DEFAULT_CHECKLIST = ['Personal & emergency details verified', 'Bank details validated for payroll', 'PF / ESI nomination forms collected', 'Offer / appointment letter issued and signed', 'Employee ID card issued'];
+// induction topics and the final HR checklist for NEW joiners (existing lifecycle records keep their own lists);
+// the checklist template is configurable in Onboarding → Checklist (setting `onboarding_checklist_template`)
+const DEFAULT_MILESTONES = ['Company induction session', 'Department introduction', 'Company policies & code of conduct briefing', 'Safety training', 'HR introduction', 'Reporting manager & team introduction', 'HRMS and systems walkthrough'];
+export const DEFAULT_CHECKLIST = ['Personal details completed', 'Contact details verified', 'Documents uploaded', 'Documents verified', 'Bank details verified', 'Department assigned', 'Branch assigned',
+  'Reporting manager assigned', 'Asset allocation completed', 'HRMS access created', 'Induction completed', 'Training assigned', 'Probation started'];
+export const checklistTemplate = (): string[] => { const t = getSetting<string[]>('onboarding_checklist_template', []); return Array.isArray(t) && t.length ? t : DEFAULT_CHECKLIST; };
 // new joiners get these eight items; existing records keep their own list
 const DEFAULT_PROVISIONING = ['Employee ID card', 'Access card / biometric enrolment', 'Company email account', 'SIM card', 'Mobile phone', 'Laptop / workstation', 'HRMS login credentials', 'Tools / safety kit'];
 export function createLifecycle(employeeId: string, doj: string, complete = false): void {
   const mk = (labels: string[]) => labels.map((label, i) => ({ key: 'i' + i, label, done: complete, at: complete ? now() : null, by: complete ? 'System (legacy record)' : null }));
   run(`INSERT OR IGNORE INTO lifecycle (employee_id, milestones, checklist, onboarding_status, onboarding_completed_at, provisioning, probation_end, probation_status)
-    VALUES (?,?,?,?,?,?,?,?)`, employeeId, JSON.stringify(mk(DEFAULT_MILESTONES)), JSON.stringify(mk(DEFAULT_CHECKLIST)), complete ? 'completed' : 'in_progress', complete ? now() : null,
+    VALUES (?,?,?,?,?,?,?,?)`, employeeId, JSON.stringify(mk(DEFAULT_MILESTONES)), JSON.stringify(mk(checklistTemplate())), complete ? 'completed' : 'in_progress', complete ? now() : null,
     JSON.stringify(DEFAULT_PROVISIONING.map((label, i) => ({ key: 'p' + i, label, status: complete ? 'issued' : 'pending', ref: null }))), addDays(doj, 180), complete ? 'confirmed' : 'on_probation');
 }
 const mayGrant = (u: SessionUser, role: string): boolean => ROLES.includes(role as Role) && (u.role === 'super_admin' || (u.role === 'hr' && (role === 'employee' || role === 'manager')));
@@ -306,13 +311,15 @@ api.post('/users/:id/decision', h((req, res) => {
 }));
 
 // ───────── Lifecycle: onboarding (KYC vault) + provisioning / probation ─────────
-const DOC_TYPES: Record<string, { label: string; mandatory: boolean }> = {
+export const DOC_TYPES: Record<string, { label: string; mandatory: boolean }> = {
   aadhaar: { label: 'Aadhaar Card', mandatory: true }, pan: { label: 'PAN Card', mandatory: true }, bank: { label: 'Bank Proof (cancelled cheque / passbook)', mandatory: true },
   photo: { label: 'Passport Photograph', mandatory: false }, education: { label: 'Education Certificates', mandatory: false }, experience: { label: 'Experience / Relieving Letter', mandatory: false },
   address_proof: { label: 'Address Proof (utility bill / rent agreement)', mandatory: false }, payslips: { label: 'Previous Employer Payslips (last 3 months)', mandatory: false },
   offer_signed: { label: 'Signed Offer / Appointment Letter', mandatory: false }, pf_form: { label: 'PF / ESI Nomination Form (signed)', mandatory: false },
   passport: { label: 'Passport / Driving Licence', mandatory: false }, medical: { label: 'Medical Fitness Certificate', mandatory: false },
+  safety_trade: { label: 'Safety & Trade Certifications', mandatory: false },
 };
+// note: which documents are mandatory is decided by the Onboarding Document Rules (server/docRules.ts), not by the `mandatory` flag above
 const POLICIES: { key: string; label: string; summary: string }[] = [
   { key: 'code_of_conduct', label: 'Code of Conduct & Workplace Discipline', summary: 'Professional behaviour, punctuality, dress code, conflict of interest and disciplinary procedure.' },
   { key: 'posh', label: 'Prevention of Sexual Harassment (POSH) Policy', summary: 'Zero tolerance for sexual harassment; how to report to the Internal Committee and the protection given to complainants.' },
@@ -323,22 +330,26 @@ const POLICIES: { key: string; label: string; summary: string }[] = [
 const BGV_CHECKS: [string, string][] = [['identity', 'Identity check (Aadhaar / PAN)'], ['address', 'Address verification'], ['education', 'Education verification'],
   ['employment', 'Previous employment verification'], ['reference', 'Professional reference check'], ['court', 'Police / court record check']];
 const BGV_STATUS = ['pending', 'in_progress', 'clear', 'discrepancy', 'not_required'];
-function extrasOf(employeeId: string, doj: string): Row {
+export function extrasOf(employeeId: string, doj: string): Row {
   const x: Row = JSON.parse(get('SELECT extras FROM lifecycle WHERE employee_id = ?', employeeId)?.extras || '{}');
   return { form: x.form ?? {}, form_submitted_at: x.form_submitted_at ?? null, nominees: x.nominees ?? [], education: x.education ?? [], employment: x.employment ?? [], declarations: x.declarations ?? {},
     acks: x.acks ?? [], bgv: BGV_CHECKS.map(([key, label]): Row => ({ status: 'pending', remarks: null, ...((x.bgv ?? []) as Row[]).find((b) => b.key === key), key, label })),
     buddy_id: x.buddy_id ?? null, first_day: x.first_day ?? {}, target_date: x.target_date ?? addDays(doj, 7), reminders: x.reminders ?? [] };
 }
-const saveExtras = (employeeId: string, x: Row) => run('UPDATE lifecycle SET extras = ? WHERE employee_id = ?', JSON.stringify(x), employeeId);
+// merges into the stored JSON: other modules keep their own keys in lifecycle.extras (probation stages, onboarding workflow), which must never be dropped
+export const saveExtras = (employeeId: string, x: Row) => {
+  const raw = JSON.parse(get('SELECT extras FROM lifecycle WHERE employee_id = ?', employeeId)?.extras || '{}');
+  run('UPDATE lifecycle SET extras = ? WHERE employee_id = ?', JSON.stringify({ ...raw, ...x }), employeeId);
+};
 const nomineesOk = (n: Row[]) => n.length > 0 && Math.round(n.reduce((s, r) => s + Number(r.share || 0), 0)) === 100;
 const maskNo = (s: string | null) => (s ? '•'.repeat(Math.max(0, s.length - 4)) + s.slice(-4) : null);
-function lifecycleView(u: SessionUser, e: Row): Row {
+export function lifecycleView(u: SessionUser, e: Row): Row {
   createLifecycle(e.id, e.doj);
   const l = get('SELECT * FROM lifecycle WHERE employee_id = ?', e.id)!;
   const full = seesSensitive(u) || e.id === u.employee_id;
-  const docs = all('SELECT id, type, doc_number, file_name, mime, status, remarks, uploaded_at, verified_by, verified_at FROM documents WHERE employee_id = ? ORDER BY uploaded_at', e.id)
+  const docs = all('SELECT id, type, doc_number, file_name, mime, status, remarks, uploaded_at, verified_by, verified_at FROM documents WHERE employee_id = ? AND archived_at IS NULL ORDER BY uploaded_at', e.id)
     .map((d): Row => ({ ...d, doc_number: full ? d.doc_number : maskNo(d.doc_number), label: DOC_TYPES[d.type]?.label ?? d.type }));
-  const kyc = Object.entries(DOC_TYPES).filter(([, v]) => v.mandatory).map(([type, v]) => ({ type, label: v.label, status: docs.find((d) => d.type === type)?.status ?? 'missing' }));
+  const kyc = mandatoryDocs().map((r) => ({ type: r.key, label: r.label, status: docs.find((d) => d.type === r.key)?.status ?? 'missing' }));
   const b = get('SELECT name FROM branches WHERE id = ?', e.branch_id);
   const x = extrasOf(e.id, e.doj);
   const done = l.onboarding_status === 'completed';
@@ -365,7 +376,7 @@ function lifecycleView(u: SessionUser, e: Row): Row {
     ...(full ? { form: x.form, nominees: x.nominees, education: x.education, employment: x.employment, declarations: x.declarations, restricted: false } : { form: null, nominees: [], education: [], employment: [], declarations: null, restricted: true }) };
   return { ...onboarding, employee: { id: e.id, code: e.code, name: e.name, designation: e.designation, department: e.department, doj: e.doj, branch_id: e.branch_id, branch_name: b?.name, status: e.status },
     milestones, checklist, onboarding_status: l.onboarding_status, onboarding_completed_at: l.onboarding_completed_at, onboarding_completed_by: l.onboarding_completed_by,
-    documents: docs, kyc, kyc_verified: kyc.every((k) => k.status === 'verified'), doc_types: DOC_TYPES,
+    documents: docs, kyc, kyc_verified: kyc.every((k) => k.status === 'verified'), doc_types: DOC_TYPES, doc_rules: docRules(), doc_rule_counts: ruleCounts(),
     provisioning: JSON.parse(l.provisioning), acknowledged_at: l.acknowledged_at, ack_name: l.ack_name, probation_end: l.probation_end, probation_status: l.probation_status, probation_remarks: l.probation_remarks, probation_by: l.probation_by,
     is_self: e.id === u.employee_id };
 }
@@ -407,11 +418,12 @@ api.post('/lifecycle/:id/documents', h((req, res) => {
   if (!m) bad('Attach the document as a PDF, PNG or JPEG file.');
   const content = Buffer.from(m![2], 'base64');
   if (content.length > 3 * 1024 * 1024) bad('Document must be smaller than 3 MB.');
-  const prev = get('SELECT id, status FROM documents WHERE employee_id = ? AND type = ?', e.id, type);
+  const prev = get('SELECT id, status FROM documents WHERE employee_id = ? AND type = ? AND archived_at IS NULL', e.id, type);
   if (prev?.status === 'verified') bad('This document is already verified. Ask HR to reject it before uploading a replacement.');
   const id = uid('doc');
   tx(() => {
-    if (prev) run('DELETE FROM documents WHERE id = ?', prev.id);
+    // the earlier version and its verification record are kept (archived), never deleted
+    if (prev) run("UPDATE documents SET archived_at = ?, archived_reason = ? WHERE id = ?", now(), prev.status === 'rejected' ? 'Re-uploaded after rejection' : 'Replaced by a newer upload', prev.id);
     run("INSERT INTO documents (id, employee_id, type, doc_number, file_name, mime, content, status, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?,?,'submitted',?,?)", id, e.id, type, num || null, str(req.body?.file_name, 120) || `${type}.${m![1].split('/')[1]}`, m![1], content, u.name, now());
     audit(u, 'DOCUMENT_UPLOADED', 'document', id, { employee: e.code, type, size: content.length }, { branch: e.branch_id, ip: req.ip });
   });
@@ -471,26 +483,7 @@ function toggleList(col: 'milestones' | 'checklist') {
 }
 api.patch('/lifecycle/:id/milestones', toggleList('milestones'));
 api.patch('/lifecycle/:id/checklist', toggleList('checklist'));
-api.post('/lifecycle/:id/complete-onboarding', h((req, res) => {
-  const u = req.user;
-  need(u, 'onboarding', 'approve');
-  const e = scopedEmployee(u, String(req.params.id));
-  if (e.id === u.employee_id) forbid(SELF_APPROVAL);
-  const l = lifecycleView(u, e);
-  if (l.onboarding_status === 'completed') bad('Onboarding is already completed.');
-  const missing = l.kyc.filter((k: Row) => k.status !== 'verified').map((k: Row) => k.label);
-  if (missing.length) bad(`Mandatory KYC not verified: ${missing.join(', ')}.`);
-  if (l.milestones.some((m: Row) => !m.done)) bad('All induction milestones must be completed first.');
-  if (l.checklist.some((m: Row) => !m.done)) bad('The final HR checklist is incomplete.');
-  if (!l.form_submitted_at) bad('The employee joining form has not been submitted.');
-  if (!l.nominees_ok) bad('Nominee details are incomplete: at least one nominee with shares totalling 100% is required.');
-  if (l.policies_done < l.policies.length) bad('The employee has not acknowledged all company policies.');
-  if (l.bgv.some((c: Row) => c.status === 'discrepancy')) bad('A background verification check is marked as discrepancy. Resolve it before completing onboarding.');
-  run("UPDATE lifecycle SET onboarding_status = 'completed', onboarding_completed_at = ?, onboarding_completed_by = ? WHERE employee_id = ?", now(), u.name, e.id);
-  audit(u, 'ONBOARDING_COMPLETED', 'lifecycle', e.id, { employee: e.code }, { branch: e.branch_id, ip: req.ip });
-  notifyEmployee(e.id, 'Onboarding completed', 'Welcome aboard! Your onboarding has been signed off by HR.', '/onboarding');
-  res.json(lifecycleView(u, e));
-}));
+// POST /lifecycle/:id/complete-onboarding now lives in server/onboarding.ts: it runs the full Final Review (Stage 06) checks.
 
 // ── Joining form: personal & family details, nominees, education, previous employment, statutory declarations
 const cleanList = (v: unknown, keys: [string, number][], max: number): Row[] => (Array.isArray(v) ? v : []).slice(0, max)
@@ -1161,9 +1154,9 @@ function buildAnalytics(u: SessionUser, q: Row): Row {
   for (const a of att) (byDate.get(a.date) ?? byDate.set(a.date, []).get(a.date)!).push(a);
   const operating = [...byDate.keys()];
   const life = all('SELECT employee_id, onboarding_status, checklist, extras, acknowledged_at FROM lifecycle').filter(inScope);
-  const mandatory = Object.entries(DOC_TYPES).filter(([, v]) => v.mandatory).map(([k]) => k);
+  const mandatory = mandatoryDocs().map((r) => r.key);
   const verified = new Map<string, Set<string>>();
-  for (const d of all("SELECT employee_id, type FROM documents WHERE status = 'verified'")) (verified.get(d.employee_id) ?? verified.set(d.employee_id, new Set()).get(d.employee_id)!).add(d.type);
+  for (const d of all("SELECT employee_id, type FROM documents WHERE status = 'verified' AND archived_at IS NULL")) (verified.get(d.employee_id) ?? verified.set(d.employee_id, new Set()).get(d.employee_id)!).add(d.type);
   const docsDone = (l: Row) => mandatory.every((t) => verified.get(l.employee_id)?.has(t));
   const extra = (l: Row): Row => { try { return JSON.parse(l.extras ?? '{}') ?? {}; } catch { return {}; } };
   const policiesDone = (l: Row) => { const acks = (extra(l).acks as Row[] | undefined) ?? []; return POLICIES.every((p) => acks.some((k) => k.key === p.key)); };

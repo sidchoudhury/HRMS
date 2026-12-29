@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ReactNode, ButtonHTMLAttributes, ComponentType } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -111,14 +111,15 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
     return () => window.removeEventListener('keydown', h);
   }, [open, onClose]);
   const w = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' }[size];
+  const titleId = useId();
   return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-          <motion.div role="dialog" aria-modal="true" initial={{ opacity: 0, y: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 16 }} transition={{ duration: 0.18 }}
+          <motion.div role="dialog" aria-modal="true" aria-labelledby={titleId} initial={{ opacity: 0, y: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 16 }} transition={{ duration: 0.18 }}
             className={`flex max-h-[92vh] w-full ${w} flex-col rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}>
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-              <div className="min-w-0"><h2 className="text-base font-bold text-slate-900 dark:text-white">{title}</h2>{subtitle && <p className="muted text-xs">{subtitle}</p>}</div>
+              <div className="min-w-0"><h2 id={titleId} className="text-base font-bold text-slate-900 dark:text-white">{title}</h2>{subtitle && <p className="muted text-xs">{subtitle}</p>}</div>
               <button aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="size-4.5" /></button>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>

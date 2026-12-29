@@ -6,12 +6,13 @@ import { fmtDate, fmtDateTime } from '../lib/format.ts';
 import { Avatar, Badge, Bar, Button, Card, CardHeader, Empty, ErrorBox, Field, Info, Modal, PageHeader, PrintButton, Printable, Spinner, Table, Tabs } from '../components/ui.tsx';
 import { BankNameInput, onIfscChange } from '../components/BankField.tsx';
 
-function useLifecycle(kind: 'onboarding' | 'provisioning') {
+function useLifecycle(kind: 'onboarding' | 'provisioning', ext?: { sel: string | null; setSel: (id: string | null) => void }) {
   const { user, can } = useAuth();
   const list = useApi<any[]>('/lifecycle');
   // employees (and anyone opening their own record) go straight to their own lifecycle
   const selfOnly = user!.role === 'employee' || !can(kind, kind === 'onboarding' ? 'edit' : 'approve') && !can(kind, 'approve') && user!.role !== 'manager';
-  const [sel, setSel] = useState<string | null>(null);
+  const [own, setOwn] = useState<string | null>(null);
+  const sel = ext ? ext.sel : own, setSel = ext ? ext.setSel : setOwn;
   const id = sel ?? (selfOnly ? user!.employee_id : null);
   const detail = useApi<any>(id ? `/lifecycle/${id}` : null);
   return { list, sel, setSel, id, detail, selfOnly };
@@ -113,11 +114,13 @@ function JoiningForm({ d, id, editable, onSaved }: { d: any; id: string; editabl
   );
 }
 
-export function Onboarding() {
+/** The onboarding file (joining form, document vault, policies, BGV, first-day plan, induction/checklist ticks). Used as
+ *  tab 02 of Employee Onboarding (embedded, selection owned by the hub) and as the joiner's own view. */
+export function OnboardingClassic({ embedded, sel: extSel, setSel: extSetSel, onChanged }: { embedded?: boolean; sel?: string | null; setSel?: (id: string | null) => void; onChanged?: () => void } = {}) {
   const { can } = useAuth();
   const { employees, company } = useApp();
   const { toast, fail } = useToast();
-  const { list, setSel, id, detail, selfOnly } = useLifecycle('onboarding');
+  const { list, setSel, id, detail, selfOnly } = useLifecycle('onboarding', embedded && extSetSel ? { sel: extSel ?? null, setSel: extSetSel } : undefined);
   const d = detail.data;
   const [tab, setTab] = useState<OTab>('overview');
   const [up, setUp] = useState<{ type: string; doc_number: string; ifsc: string; bank_name: string; file: File | null } | null>(null);
@@ -133,7 +136,7 @@ export function Onboarding() {
   const canVerify = can('onboarding', 'approve') && d && !d.is_self;
   const canUpload = can('onboarding', 'create') && d && (d.is_self || can('onboarding', 'edit'));
   const formEditable = !!d && !done && !d.restricted && (d.is_self || !!canEdit);
-  const call = async (fn: () => Promise<any>, ok: string) => { setBusy(true); try { detail.setData(await fn()); toast(ok); list.reload(); return true; } catch (e) { fail(e); return false; } finally { setBusy(false); } };
+  const call = async (fn: () => Promise<any>, ok: string) => { setBusy(true); try { detail.setData(await fn()); toast(ok); list.reload(); onChanged?.(); return true; } catch (e) { fail(e); return false; } finally { setBusy(false); } };
 
   const upload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,7 +151,7 @@ export function Onboarding() {
     const open = (list.data ?? []).filter((r) => r.onboarding_status !== 'completed');
     return (
       <>
-        <PageHeader title="Onboarding" icon={UserPlus} subtitle="Joining form, document vault with mandatory KYC, policy acknowledgements, background verification, induction and the final HR sign-off." />
+        {!embedded && <PageHeader title="Onboarding" icon={UserPlus} subtitle="Joining form, document vault with mandatory KYC, policy acknowledgements, background verification, induction and the final HR sign-off." />}
         <div className="mb-4 grid gap-3 sm:grid-cols-4">
           {[['In progress', open.length, 'text-sky-600'], ['Overdue', open.filter((r) => r.overdue).length, 'text-rose-600'], ['Joining form pending', open.filter((r) => !r.form_submitted).length, 'text-amber-600'], ['Completed', (list.data ?? []).length - open.length, 'text-emerald-600']].map(([l, v, c]) => (
             <Card key={String(l)} className="p-4"><p className="muted text-xs font-semibold">{l}</p><p className={`text-2xl font-extrabold ${c}`}>{v}</p></Card>))}
@@ -200,11 +203,13 @@ export function Onboarding() {
 
   return (
     <>
-      <PageHeader title="Onboarding" icon={UserPlus} subtitle={d ? `${d.employee.name} · ${d.employee.code} · joined ${fmtDate(d.employee.doj)}` : 'Loading…'}
-        actions={<>{!selfOnly && <Button variant="secondary" onClick={() => setSel(null)}>← All employees</Button>}
+      {(() => { const actions = <>{!selfOnly && <Button variant="secondary" onClick={() => setSel(null)}>← All employees</Button>}
           {d && <Button variant="secondary" icon={Printer} onClick={() => setReport(true)}>Joining report</Button>}
           {canEdit && !done && d.pending.length > 0 && <Button variant="secondary" icon={BellRing} loading={busy} onClick={() => call(() => api.post(`/lifecycle/${id}/remind`), 'Reminder sent to the employee.')}>Send reminder</Button>}
-          {canVerify && !done && <Button icon={BadgeCheck} loading={busy} onClick={() => call(() => api.post(`/lifecycle/${id}/complete-onboarding`), 'Onboarding completed and signed off.')}>Complete onboarding</Button>}</>} />
+          {canVerify && !done && <Button icon={BadgeCheck} loading={busy} onClick={() => call(() => api.post(`/lifecycle/${id}/complete-onboarding`), 'Final review approved: onboarding completed and employee activated.')} title="Runs every final review check (documents per the current rules, induction, checklist, assets, policies, BGV)">Complete onboarding</Button>}</>;
+        const sub = d ? `${d.employee.name} · ${d.employee.code} · joined ${fmtDate(d.employee.doj)}` : 'Loading…';
+        return embedded ? <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold">Onboarding file · <span className="muted font-semibold">{sub}</span></p><div className="flex flex-wrap gap-2">{actions}</div></div>
+          : <PageHeader title="Onboarding" icon={UserPlus} subtitle={sub} actions={actions} />; })()}
       {detail.loading && !d ? <Spinner /> : detail.error ? <ErrorBox message={detail.error} /> : d && (
         <div className="space-y-4">
           <Card className="p-5">
