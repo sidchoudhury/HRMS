@@ -90,3 +90,6 @@ DELETE FROM schema_migrations WHERE version = 5;
 - A classification change updates one column on the same employee row and appends to `privacy_changes`.
 - Grants and roles are revoked by timestamp, never deleted.
 - The audit chain is append-only (UPDATE and DELETE are blocked by triggers).
+
+## Part 1 (talent lifecycle): no migration
+No schema change. Probation stage data is stored in `lifecycle.extras.probation`; interviews, offers and résumé references are stored in candidate `records.data`; letter workflow fields are stored in `hr-letters` `records.data`; templates go in the `settings` keys `letter_templates` and `letter_template_history`; résumé files go in the existing private file store under `resumes/`. Existing rows are read as before. Fields are only added when someone acts on a record.

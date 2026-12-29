@@ -67,7 +67,8 @@ function statusBadge(r: StaffRow) {
 
 function Staff() {
   const { branches } = useApp();
-  const [q, setQ] = useState(''), [dq, setDq] = useState('');
+  const initialQ = new URLSearchParams(window.location.search).get('q') ?? '';   // deep link from the 360° Dossier's Change Role
+  const [q, setQ] = useState(initialQ), [dq, setDq] = useState(initialQ);
   const [branch, setBranch] = useState('all'), [status, setStatus] = useState('all');
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 300); return () => clearTimeout(t); }, [q]);
   const list = useApi<{ rows: StaffRow[]; total: number }>('/admin/users', { q: dq, branch, status });

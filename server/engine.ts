@@ -157,6 +157,17 @@ function serializer(u: SessionUser, def: CollectionDef) {
 interface Ctx { u: SessionUser; def: CollectionDef; rec: Rec; emp?: Row; t?: TransitionDef; payload: Row; from?: string }
 interface Hooks { beforeCreate?: (c: Ctx) => void; beforeUpdate?: (c: Ctx) => void; afterSave?: (c: Ctx) => void; beforeTransition?: (c: Ctx) => void }
 const nextSeq = (collection: string) => (get('SELECT count(*) c FROM records WHERE collection = ?', collection)!.c as number) + 1;
+/** unique letter reference ZKC/HR/{TYPE}/{YEAR}/{NNNN}: one running number per year across all letter types, never reused */
+export function nextLetterRef(letterType: string): string {
+  const code: Row = { Offer: 'OFR', Appointment: 'APT', Promotion: 'PRM', Warning: 'WRN', Experience: 'EXP', Relieving: 'REL', General: 'GEN' };
+  const year = ist().year;
+  let max = 0;
+  for (const r of all("SELECT json_extract(data, '$.ref_no') ref FROM records WHERE collection = 'hr-letters'")) {
+    const m = /\/(\d{4})\/(\d+)$/.exec(String(r.ref ?? ''));
+    if (m && Number(m[1]) === year) max = Math.max(max, Number(m[2]));
+  }
+  return `ZKC/HR/${code[letterType] ?? 'GEN'}/${year}/${String(max + 1).padStart(4, '0')}`;
+}
 const payHook = (c: Ctx) => { if (c.t!.key === 'pay' || c.t!.key === 'disburse') Object.assign(c.rec.data, validatePayment(c.payload), { paid_by: c.u.name }); };
 
 const uniqueName = (label: string) => (c: Ctx) => {
@@ -251,10 +262,11 @@ const HOOKS: Record<string, Hooks> = {
   'feedback-360': { beforeCreate: (c) => { if (c.rec.employee_id === c.u.employee_id) bad('You cannot submit 360° feedback about yourself.'); c.rec.data.reviewer = c.u.name; } },
   'hr-letters': {
     beforeCreate: (c) => {
-      const code: Row = { Offer: 'OFR', Appointment: 'APT', Promotion: 'PRM', Warning: 'WRN', Experience: 'EXP', Relieving: 'REL' };
-      c.rec.data.ref_no = `ZKC/HR/${code[c.rec.data.letter_type]}/${ist().year}/${String(nextSeq('hr-letters')).padStart(4, '0')}`;
+      c.rec.data.ref_no = nextLetterRef(c.rec.data.letter_type);
       c.rec.data.issued_by = c.u.name;
     },
+    // letters made from a template follow the draft → approval → issue workflow in server/letters.ts
+    beforeUpdate: (c) => { if (c.rec.data.template_key) bad('Edit this letter from HR Letters, where drafts go through approval.'); },
   },
   shifts: {
     beforeCreate: (c) => { if (c.rec.data.end_time === c.rec.data.start_time) bad('Shift start and end time cannot be the same.'); },
@@ -402,6 +414,7 @@ for (const def of COLLECTIONS) {
         rec.branch_id = b;
       }
       const emp = empRow(rec.employee_id);
+      hooks.beforeUpdate?.({ u, def, rec, emp, payload: req.body ?? {} });
       if (def.name === 'leave-requests') prepareLeave(emp!, rec.data, rec.id);
       else hooks.beforeCreate && !['loans', 'resignations', 'hr-letters', 'gate-passes', 'feedback-360', 'promotions'].includes(def.name) && hooks.beforeCreate({ u, def, rec, emp, payload: req.body ?? {} });
       const changed = Object.keys(patch).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(rec.data[k]));
@@ -417,6 +430,7 @@ for (const def of COLLECTIONS) {
   engineRouter.delete(`${base}/:id`, h((req, res) => {
     const rec = load(req);
     if (!canDelete(req.user, def, rec)) forbid(hasApproval(def) ? 'Records in an approval workflow can only be withdrawn by the requester while pending.' : undefined);
+    if (def.name === 'hr-letters' && rec.data.template_key && rec.status !== 'draft') bad('Only draft letters can be deleted. Cancel an issued letter instead; its record is kept.');
     tx(() => {
       run('DELETE FROM records WHERE id = ?', rec.id);
       const { history: _h, ...snapshot } = rec.data;

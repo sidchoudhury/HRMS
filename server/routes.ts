@@ -147,7 +147,8 @@ function cleanEmployee(body: Row, existing?: Row): Row {
 }
 const DEFAULT_MILESTONES = ['Offer accepted & joining confirmed', 'Joining formalities completed', 'Company induction session', 'HR policy & code of conduct briefing', 'Team & reporting manager introduction', 'HRMS and systems walkthrough'];
 const DEFAULT_CHECKLIST = ['Personal & emergency details verified', 'Bank details validated for payroll', 'PF / ESI nomination forms collected', 'Offer / appointment letter issued and signed', 'Employee ID card issued'];
-const DEFAULT_PROVISIONING = ['Official email account', 'Laptop / desktop', 'Mobile phone & SIM', 'ID card', 'Access card / biometric enrolment', 'HRMS login credentials', 'Tools / safety kit'];
+// new joiners get these eight items; existing records keep their own list
+const DEFAULT_PROVISIONING = ['Employee ID card', 'Access card / biometric enrolment', 'Company email account', 'SIM card', 'Mobile phone', 'Laptop / workstation', 'HRMS login credentials', 'Tools / safety kit'];
 export function createLifecycle(employeeId: string, doj: string, complete = false): void {
   const mk = (labels: string[]) => labels.map((label, i) => ({ key: 'i' + i, label, done: complete, at: complete ? now() : null, by: complete ? 'System (legacy record)' : null }));
   run(`INSERT OR IGNORE INTO lifecycle (employee_id, milestones, checklist, onboarding_status, onboarding_completed_at, provisioning, probation_end, probation_status)
@@ -204,7 +205,7 @@ api.post('/candidates/:id/convert', h((req, res) => {
     const job = c!.data.job_id ? getRec('job-openings', String(c!.data.job_id)) : undefined;
     const b = req.body ?? {};
     const out = createEmployee(u, { name: c!.data.name, phone: c!.data.phone, personal_email: c!.data.email, designation: job?.data.title, department: job?.data.department,
-      branch_id: c!.branch_id ?? job?.branch_id, monthly_gross: c!.data.expected_ctc ?? 0, ...b }, req.ip);
+      branch_id: c!.branch_id ?? job?.branch_id, monthly_gross: c!.data.offer?.salary ?? c!.data.expected_ctc ?? 0, doj: c!.data.offer?.joining_date, ...b }, req.ip);
     c!.data.employee_id = out.id; c!.data.employee_code = out.code;
     run('UPDATE records SET data = ?, updated_at = ? WHERE id = ?', JSON.stringify(c!.data), now(), c!.id);
     audit(u, 'CANDIDATE_CONVERTED', 'candidates', c!.id, { employee: out.code }, { ip: req.ip });
@@ -606,62 +607,7 @@ api.post('/lifecycle/:id/remind', h((req, res) => {
   audit(u, 'ONBOARDING_REMINDER_SENT', 'lifecycle', e.id, { pending: v.pending.length }, { branch: e.branch_id });
   res.json(lifecycleView(u, e));
 }));
-api.patch('/lifecycle/:id/provisioning', h((req, res) => {
-  const u = req.user;
-  need(u, 'provisioning', 'edit');
-  const e = scopedEmployee(u, String(req.params.id));
-  if (e.id === u.employee_id) forbid(SELF_APPROVAL);
-  const l = lifecycleView(u, e);
-  const item = l.provisioning.find((x: Row) => x.key === req.body?.key);
-  if (!item) bad('Unknown provisioning item.');
-  const status = ['issued', 'pending', 'not_required'].includes(req.body?.status) ? req.body.status : bad('Invalid status.');
-  Object.assign(item, { status, ref: str(req.body?.ref, 80) || null, at: now(), by: u.name });
-  tx(() => {
-    // any change after acknowledgement requires the employee to acknowledge again
-    run('UPDATE lifecycle SET provisioning = ?, acknowledged_at = NULL, ack_name = NULL WHERE employee_id = ?', JSON.stringify(l.provisioning), e.id);
-    audit(u, 'PROVISIONING_UPDATED', 'lifecycle', e.id, { item: item.label, status, ref: item.ref }, { branch: e.branch_id });
-  });
-  res.json(lifecycleView(u, e));
-}));
-api.post('/lifecycle/:id/acknowledge', h((req, res) => {
-  const u = req.user;
-  const e = scopedEmployee(u, String(req.params.id));
-  if (e.id !== u.employee_id) forbid('Only the employee can acknowledge receipt of their own provisioned items.');
-  const l = lifecycleView(u, e);
-  if (l.provisioning.some((p: Row) => p.status === 'pending')) bad('Some items are still pending issue. You can acknowledge once every item is issued or marked not required.');
-  const name = str(req.body?.name, 120);
-  if (!req.body?.agree || name.toLowerCase() !== String(e.name).toLowerCase()) bad('Type your full name exactly as on record and tick the declaration to acknowledge.');
-  run('UPDATE lifecycle SET acknowledged_at = ?, ack_name = ? WHERE employee_id = ?', now(), name, e.id);
-  audit(u, 'PROVISIONING_ACKNOWLEDGED', 'lifecycle', e.id, { items: l.provisioning.filter((p: Row) => p.status === 'issued').map((p: Row) => p.label) }, { branch: e.branch_id, ip: req.ip });
-  res.json(lifecycleView(u, e));
-}));
-api.post('/lifecycle/:id/probation', h((req, res) => {
-  const u = req.user;
-  need(u, 'provisioning', 'approve');
-  const e = scopedEmployee(u, String(req.params.id));
-  if (e.id === u.employee_id) forbid(SELF_APPROVAL);
-  const l = lifecycleView(u, e);
-  if (l.probation_status === 'confirmed') bad('This employee is already confirmed.');
-  const remarks = str(req.body?.remarks, 400);
-  if (req.body?.action === 'confirm') {
-    if (u.role === 'manager') forbid('Managers can recommend an extension; confirmation is issued by HR.');
-    if (l.onboarding_status !== 'completed') bad('Complete onboarding and KYC before confirming probation.');
-    tx(() => {
-      run("UPDATE lifecycle SET probation_status = 'confirmed', probation_remarks = ?, probation_by = ? WHERE employee_id = ?", remarks || null, u.name, e.id);
-      run("UPDATE employees SET status = 'active', updated_at = ? WHERE id = ? AND status = 'probation'", now(), e.id);
-      audit(u, 'PROBATION_CONFIRMED', 'lifecycle', e.id, { remarks }, { branch: e.branch_id, ip: req.ip });
-    });
-    notifyEmployee(e.id, 'Probation confirmed', 'Congratulations — your employment has been confirmed.', '/provisioning');
-  } else if (req.body?.action === 'extend') {
-    const to = req.body?.extend_to;
-    if (!isDate(to) || to <= l.probation_end) bad('New probation end date must be after the current end date.');
-    if (!remarks) bad('Give a reason for extending probation.');
-    run("UPDATE lifecycle SET probation_status = 'extended', probation_end = ?, probation_remarks = ?, probation_by = ? WHERE employee_id = ?", to, remarks, u.name, e.id);
-    audit(u, 'PROBATION_EXTENDED', 'lifecycle', e.id, { from: l.probation_end, to, remarks }, { branch: e.branch_id, ip: req.ip });
-    notifyEmployee(e.id, 'Probation extended', `Your probation now ends on ${to}.`, '/provisioning');
-  } else bad('Choose confirm or extend.');
-  res.json(lifecycleView(u, e));
-}));
+// provisioning items, acknowledgement and the probation decision: see probation.ts (six-stage lifecycle)
 
 // ───────── Attendance ─────────
 const selfEmp = (u: SessionUser): Row => { const e = empRow(u.employee_id); if (!e) bad('Your login is not linked to an employee record.'); return e!; };

@@ -116,7 +116,7 @@ export const COLLECTIONS: CollectionDef[] = [
     name: 'job-openings', label: 'Job Openings', singular: 'Job Opening', module: 'recruitment', branchField: true, manageRoles: MGMT,
     fields: [t('title', 'Job title', { required: true, table: true }), t('department', 'Department', { table: true }),
       n('openings', 'Openings', { table: true, min: 1 }), t('experience', 'Experience required'),
-      s('employment_type', 'Employment type', ['Full-time', 'Part-time', 'Contract', 'Internship'], { table: true }), ta('description', 'Job description')],
+      s('employment_type', 'Employment type', ['Full-time', 'Part-time', 'Contract', 'Internship'], { table: true }), ta('skills', 'Required skills (comma separated)'), ta('description', 'Job description')],
     initial: 'open',
     transitions: [
       { key: 'hold', label: 'Put on hold', from: ['open'], to: 'on_hold', by: ['editor'] },
@@ -129,14 +129,20 @@ export const COLLECTIONS: CollectionDef[] = [
     fields: [t('name', 'Candidate name', { required: true, table: true }), r('job_id', 'Applied for', 'job-openings', 'title', { required: true, table: true }),
       { key: 'email', label: 'Email', type: 'email' }, t('phone', 'Phone', { table: true }),
       s('source', 'Source', ['Referral', 'Job Portal', 'Walk-in', 'Consultant', 'Campus', 'Website']), n('experience_years', 'Experience (years)'),
-      n('expected_ctc', 'Expected monthly CTC (₹)'), d('interview_date', 'Interview date', { table: true }), ta('notes', 'Notes')],
+      n('expected_ctc', 'Expected monthly CTC (₹)'), d('interview_date', 'Interview date', { table: true }),
+      t('current_designation', 'Current / last designation'), t('previous_companies', 'Previous companies'), t('qualifications', 'Qualifications'),
+      ta('skills', 'Skills (comma separated)'), ta('education', 'Education'), ta('work_experience', 'Work experience'), ta('notes', 'Notes')],
     initial: 'applied',
+    // pipeline: applied → screening → technical round → HR interview → offered → hired ('interview' is the earlier single interview stage)
+    statuses: ['applied', 'screening', 'technical', 'interview', 'hr_interview', 'offered', 'hired', 'rejected'],
     transitions: [
       { key: 'screen', label: 'Move to screening', from: ['applied'], to: 'screening', by: ['editor'] },
+      { key: 'technical', label: 'Technical round', from: ['screening'], to: 'technical', by: ['editor'] },
       { key: 'interview', label: 'Schedule interview', from: ['screening'], to: 'interview', by: ['editor'], fields: [d('interview_date', 'Interview date', { required: true })] },
-      { key: 'offer', label: 'Make offer', from: ['interview'], to: 'offered', by: ['editor'], roles: HRA, tone: 'good' },
+      { key: 'hr_interview', label: 'HR interview', from: ['technical', 'interview'], to: 'hr_interview', by: ['editor'] },
+      { key: 'offer', label: 'Make offer', from: ['interview', 'technical', 'hr_interview'], to: 'offered', by: ['editor'], roles: HRA, tone: 'good' },
       { key: 'hire', label: 'Mark hired', from: ['offered'], to: 'hired', by: ['editor'], roles: HRA, tone: 'good' },
-      { key: 'reject', label: 'Reject', from: ['applied', 'screening', 'interview', 'offered'], to: 'rejected', by: ['editor'], fields: [remarks], tone: 'bad' },
+      { key: 'reject', label: 'Reject', from: ['applied', 'screening', 'interview', 'technical', 'hr_interview', 'offered'], to: 'rejected', by: ['editor'], fields: [remarks], tone: 'bad' },
     ],
   },
   {

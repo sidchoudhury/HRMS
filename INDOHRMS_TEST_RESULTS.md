@@ -84,3 +84,11 @@ Dry run passed. The source database was not modified.   (md5 identical before/af
 - **Client refresh retry:** the client-side retry on 409 / 5xx / network error (`src/lib/api.ts`). The server side is tested.
 - **Login return-to-page:** returning to the original page after re-login.
 - **Load test** with many privacy-classified employees. `privacyCtx` reads all L2+ employees once per request, which is fine for hundreds but is not measured.
+
+## Part 1: talent lifecycle (branch `claude/part1-talent-lifecycle`)
+- `npx tsc --noEmit`: clean.
+- `npm test`: **89 / 89 pass** (85 earlier + 4 new: `probation`, `recruitment`, `letters`, `dossier`). The earlier `workflow` candidate → hire → convert test is unchanged and passes.
+- `npm run build:vercel`: builds.
+- Browser (Chromium, local server, synthetic demo data): probation dashboard and lifecycle; Kanban drag from Applied to Screening (saved and toasted); candidate profile; job openings; letter editor live preview, draft, templates; all 8 dossier tabs and calendar month navigation; the employee's own dossier and probation. No page errors. The only console errors were the 401 from the session probe on the login page.
+- Issued letter PDF rendered with `pdftoppm`: A4, letterhead, reference, seal and acceptance line.
+- Not tested: the AI résumé parser against the live Gemini model (no key in tests); the Postgres snapshot runtime with these routes; physical phones.

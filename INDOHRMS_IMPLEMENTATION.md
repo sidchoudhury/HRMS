@@ -169,3 +169,25 @@ None external. `HRMS_OWNER_EMAILS` must be set in the hosting environment by who
 | 10 | Integration contracts and test adapters (no live claims) | Contracts drafted (`INDOHRMS_INTEGRATIONS.md`) |
 | 11 | Reports, dynamic approval rules | NOT STARTED |
 | 12 | ESS/mobile parity, i18n (Hindi, Odia) | NOT STARTED |
+
+---
+
+## Part 1 (Ultimate Enterprise Master Implementation): Talent lifecycle
+
+Branch `claude/part1-talent-lifecycle` (from `main` @ `af7fb8e`). **Not merged and not deployed.** **No database migration**: new state lives in existing JSON columns (`lifecycle.extras`, `records.data`) and two new settings keys (`letter_templates`, `letter_template_history`). No table or row is dropped or rewritten.
+
+| Module | Status | Where |
+|---|---|---|
+| Provisioning & Probation: dashboard (4 cards, filters, table) and 6-stage lifecycle (started → provisioning/assets → LMS training → attendance evaluation → feedback → final review), stage locking, reopen with reason, asset tag/ref/status/issue date, employee re-acknowledgement after changes, histories | **WORKING** | `server/probation.ts`, `src/pages/Probation.tsx`, `tests/probation.test.mjs` |
+| Recruitment ATS: 5 cards, Kanban with drag and drop (and a keyboard/select alternative), stage history and permissions, table view, candidate profile, résumé upload, interviews, job openings with skills/vacancies/applications, skill match, offers with acceptance/decline, hire → one employee (idempotent) | **WORKING** | `server/recruitment.ts`, `src/pages/Recruitment.tsx`, `tests/recruitment.test.mjs` |
+| AI résumé parsing | **PARTIAL**: implemented through the server-side Gemini key; without `GEMINI_API_KEY` it answers 503 and says so. Extracted fields fill the form only; HR verifies and saves. Not tested against the live model. | `POST /recruitment/parse-cv` |
+| HR Letters: All / My / Needs Action, 6 standard templates + custom templates (HR and Super Administrator, versioned), token editor with chips, live letterhead preview, unique references, draft → approval (never by the author) → issue → cancel, digital seal (integrity code), A4 PDF download, print | **WORKING** | `server/letters.ts`, `server/pdf.ts`, `shared/letters.ts`, `src/pages/Letters.tsx`, `tests/letters.test.mjs` |
+| 360° Dossier: 8 tabs (Overview, Employment, Bank & Statutory, Attendance Calendar, Payroll & Slips, Tasks & Projects, Performance, Training & LMS); calendar with prev/next/today, legend, CSV export, print, shift/hours/leave/corrections/gate-pass summaries; Change Role (Super Administrator only, opens User & Access where role changes are audited) | **WORKING** | `server/dossier.ts`, `src/pages/Dossier.tsx`, `tests/dossier.test.mjs` |
+
+Notes and limits:
+- Probations decided before stage tracking show their earlier stages as completed, labelled "Before stage tracking". No stage record is invented for them.
+- The digital seal is a SHA-256 integrity code over the issued text, reference and date, shown on the letter and checked by `GET /letters/:id/verify`. It is not a certificate-based digital signature.
+- Letters made before templates keep their original on-screen layout. Their PDF uses the standard template for that letter type.
+- PDF text uses the standard Helvetica font: "₹" prints as "Rs." and characters outside Latin-1 print as "?".
+- Employees have no HR Letters module access (unchanged). They see their own issued letters in the 360° Dossier.
+- Earlier screens are kept: the generic candidate, job-opening and letter APIs still work, and existing letters, candidates and lifecycles still display.

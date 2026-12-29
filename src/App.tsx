@@ -9,7 +9,9 @@ import Login from './pages/Login.tsx';
 import Dashboard from './pages/Dashboard.tsx';
 import { OrgChart, Masters } from './pages/OrgChart.tsx';
 import { Employees, EmployeeMapping } from './pages/Employees.tsx';
-import { Onboarding, Provisioning } from './pages/Lifecycle.tsx';
+import { Onboarding } from './pages/Lifecycle.tsx';
+import Probation from './pages/Probation.tsx';
+import Recruitment from './pages/Recruitment.tsx';
 import * as S from './pages/Simple.tsx';
 import Letters from './pages/Letters.tsx';
 import Dossier from './pages/Dossier.tsx';
@@ -48,8 +50,8 @@ function RoleDashboard() {
 const ROUTES: [string, string, ReactNode][] = [
   ['/employees', 'employees', <Employees />], ['/employee-mapping', 'employee_mapping', <EmployeeMapping />],
   ['/org-chart', 'org_chart', <OrgChart />], ['/masters', 'masters', <Masters />],
-  ['/onboarding', 'onboarding', <Onboarding />], ['/provisioning', 'provisioning', <Provisioning />],
-  ['/recruitment', 'recruitment', <S.Recruitment />], ['/performance', 'performance', <S.Performance />], ['/training', 'training', <S.Training />],
+  ['/onboarding', 'onboarding', <Onboarding />], ['/provisioning', 'provisioning', <Probation />],
+  ['/recruitment', 'recruitment', <Recruitment />], ['/performance', 'performance', <S.Performance />], ['/training', 'training', <S.Training />],
   ['/letters', 'letters', <Letters />], ['/dossier', 'dossier', <Dossier />], ['/third-party', 'third_party', <S.ThirdParty />],
   ['/attendance', 'attendance', <Attendance />], ['/leave', 'leave', <Leave />], ['/shifts-holidays', 'shifts_holidays', <ShiftsHolidays />],
   ['/kiosk', 'kiosk', <Kiosk />], ['/gate-pass', 'gate_pass', <GatePass />], ['/rules', 'rules', <S.Rules />],

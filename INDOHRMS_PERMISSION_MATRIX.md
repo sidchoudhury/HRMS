@@ -79,3 +79,21 @@ Access is decided in three layers. All three are enforced on the server; the cli
 | `GET/POST /owner/employees`, `POST /owner/privacy/change`, `GET /owner/privacy/history`, `GET/POST /owner/grants`, `POST /owner/grants/:id/revoke`, `GET /owner/access-log` | owner + step-up (10 min) |
 | `GET /owner/roles` | owner or Technical Administrator (hidden employees' accounts excluded) |
 | `POST /owner/roles`, `POST /owner/roles/:id/revoke` | ordinary role: owner or Technical Administrator. Privileged role: owner + step-up. |
+
+## Part 1 endpoints (talent lifecycle)
+| Action | Super Admin | HR | Manager | Finance | Employee |
+|---|---|---|---|---|---|
+| Probation: view dashboard / lifecycle | ✔ | ✔ | own branch | — | self |
+| Probation: assets, training, attendance evaluation | ✔ | ✔ | own branch (provisioning edit) | — | — |
+| Probation: confirm / not confirm | ✔ | ✔ | — (recommend only) | — | — |
+| Probation: extend | ✔ | ✔ | own branch | — | — |
+| Probation: reopen a stage (reason required) | ✔ | ✔ | — | — | — |
+| Probation: feedback | manager/HR form | HR form | manager form (reporting manager) | — | self form only; cannot see manager/HR feedback |
+| Recruitment: view, move, interviews | ✔ | ✔ | own branch | — | — |
+| Recruitment: offers, acceptance, hire | ✔ | ✔ | — | — | — |
+| Recruitment: AI résumé parse | ✔ | ✔ | ✔ | — | — |
+| Letters: create / edit drafts | ✔ | ✔ | — | — | — |
+| Letters: approve (never own), issue, cancel; manage templates | ✔ | ✔ | — | — | — |
+| Letters: salary token | only where salary is visible to the viewer (owner privacy honoured) |||||
+| Dossier calendar and extra sections | ✔ | ✔ | own branch | ✔ (per module view) | self |
+| Dossier Change Role | ✔ (opens User & Access) | — | — | — | — |
