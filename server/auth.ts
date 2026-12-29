@@ -6,7 +6,7 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import nodemailer from 'nodemailer';
 import { DATA_DIR, all, get, run, now, uid, tx, getSetting } from './db.ts';
-import { HttpError, bad, audit, str, clientIp, loadMatrix, notifyUser } from './util.ts';
+import { HttpError, bad, audit, str, clientIp, permissionsFor, notifyUser } from './util.ts';
 import type { SessionUser, Req, Handler } from './util.ts';
 import type { Role } from '../shared/collections.ts';
 import { ROLE_HOME } from '../shared/collections.ts';
@@ -134,7 +134,7 @@ function issueSession(req: Request, res: Response, userId: string, remember: boo
   setRefreshCookie(req, res, `${id}.${tok}`, remember);
   const u = sessionUser(userId)!;
   const { status: _s, token_version: tv, ...user } = u;
-  return { accessToken: signJwt({ sub: u.id, role: u.role, tv }), expiresIn: ACCESS_TTL, user, permissions: loadMatrix()[u.role], home: ROLE_HOME[u.role] };
+  return { accessToken: signJwt({ sub: u.id, role: u.role, tv }), expiresIn: ACCESS_TTL, user, permissions: permissionsFor(u), home: ROLE_HOME[u.role] };
 }
 /** CSRF defence for the cookie-authenticated endpoints: custom header (not sendable cross-site without CORS) + same-origin check */
 function csrfCheck(req: Request): void {
@@ -274,7 +274,7 @@ authRouter.post('/reset', (req, res) => {
 });
 
 authRouter.get('/me', requireAuth, h((req, res) => {
-  res.json({ user: req.user, permissions: loadMatrix()[req.user.role], home: ROLE_HOME[req.user.role] });
+  res.json({ user: req.user, permissions: permissionsFor(req.user), home: ROLE_HOME[req.user.role] });
 }));
 
 authRouter.post('/change-password', requireAuth, h((req, res) => {

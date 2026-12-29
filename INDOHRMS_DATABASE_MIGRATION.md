@@ -20,6 +20,12 @@
   2. Turn off automatic preview deployments for this project.
   3. Explicitly approve migration 5 on live data. It is additive, and a `premigrate5` backup is taken automatically.
 
+## Migration 6: custom roles (Create New Role)
+- **Additive only:** one new table, `custom_roles` (key, name, normalised unique name, description, allowed permissions as JSON, creator, time).
+- **No access changes:** no existing table or row is changed, and nobody is assigned a role.
+- **Rollback:** `down` drops the table and removes the `schema_migrations` row for 6.
+- **Backup:** like every migration, it runs after the automatic `premigrate6` backup.
+
 ## Migration 5: owner identity, business roles, privacy levels, grants, access history
 **Additive only:** no existing column changes, no rows are rewritten or deleted.
 

@@ -13,6 +13,7 @@ import { clockNow } from './clock.ts';
 import { isOwner, rolesOf, privacyCtx } from './privacy.ts';
 import { BUSINESS_ROLE, BUSINESS_ROLES, GRANT_SCOPES, PRIVACY_LABEL, PRIVACY_LEVELS } from '../shared/roles.ts';
 import { ROLE_LABEL } from '../shared/collections.ts';
+import { listCustomRoles, customRole } from './customRoles.ts';
 import type { Role } from '../shared/collections.ts';
 
 const h = (fn: Handler) => (req: express.Request, res: Response) => fn(req as Req, res);
@@ -218,19 +219,22 @@ ownerRouter.get('/owner/roles', h((req, res) => {
   const users = all("SELECT u.id, u.email, u.role, u.status, u.employee_id, e.name, e.code FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.status != 'pending' ORDER BY coalesce(e.name, u.email)")
     .filter((x) => !x.employee_id || !ctx.hidden.has(x.employee_id));
   const roles = all('SELECT id, user_id, role, granted_at, note FROM user_roles WHERE revoked_at IS NULL');
-  res.json({ catalogue: BUSINESS_ROLES, users: users.map((x) => ({ ...x, business_roles: roles.filter((r) => r.user_id === x.id) })) });
+  // custom roles join the catalogue; they fit any access profile because they can only narrow it
+  const custom = listCustomRoles().map((c) => ({ key: c.key, label: c.name, base: null, caps: [], custom: true, description: c.description }));
+  res.json({ catalogue: [...BUSINESS_ROLES, ...custom], users: users.map((x) => ({ ...x, business_roles: roles.filter((r) => r.user_id === x.id) })) });
 }));
 ownerRouter.post('/owner/roles', h((req, res) => {
   const u = req.user;
   const userId = str(req.body?.user_id, 60), role = str(req.body?.role, 60);
-  const def = BUSINESS_ROLE.get(role);
+  const cr = BUSINESS_ROLE.has(role) ? null : customRole(role);
+  const def = BUSINESS_ROLE.get(role) ?? (cr ? { key: cr.key, label: cr.name, base: null, caps: [], privileged: false } : undefined);
   if (!def) bad('Unknown business role.');
   if (def!.privileged) requireStepUp(u);
   else if (!isOwner(u) && u.role !== 'super_admin') forbid('Only the owner or the Technical Administrator can assign business roles.');
   const target = get("SELECT id, role FROM users WHERE id = ? AND status = 'active'", userId);
   if (!target) bad('Choose an active user account.');
   if (target!.id === u.id && def!.privileged) bad('You cannot grant yourself a privileged role.');
-  if (target!.role !== def!.base) bad(`${def!.label} requires the ${ROLE_LABEL[def!.base]} access profile. Change the user's access profile first.`);
+  if (def!.base && target!.role !== def!.base) bad(`${def!.label} requires the ${ROLE_LABEL[def!.base]} access profile. Change the user's access profile first.`);
   if (get('SELECT id FROM user_roles WHERE user_id = ? AND role = ? AND revoked_at IS NULL', userId, role)) bad('The user already holds this role.');
   run('INSERT INTO user_roles (id, user_id, role, granted_by, granted_at) VALUES (?,?,?,?,?)', uid('ur'), userId, role, u.id, now());
   // privileged role changes take effect immediately: existing sessions are refreshed on their next request

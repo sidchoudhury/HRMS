@@ -194,6 +194,15 @@ export const MIGRATIONS: { version: number; name: string; up: string; down?: str
     ALTER TABLE employees DROP COLUMN privacy_level;
     DELETE FROM schema_migrations WHERE version = 5;
   ` },
+  { version: 6, name: 'custom roles created by authorised administrators (additive; nobody is assigned, so no access changes)', up: `
+    CREATE TABLE IF NOT EXISTS custom_roles (
+      id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, name_norm TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '',
+      permissions TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+    );
+  `, down: `
+    DROP TABLE IF EXISTS custom_roles;
+    DELETE FROM schema_migrations WHERE version = 6;
+  ` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 function runMigrations(): void {
