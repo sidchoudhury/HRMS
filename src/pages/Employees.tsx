@@ -6,6 +6,7 @@ import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtDateTime, inr, titleCase } from '../lib/format.ts';
 import { ROLES, ROLE_LABEL } from '../../shared/collections.ts';
 import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorBox, Field, Modal, PageHeader, Spinner, Table } from '../components/ui.tsx';
+import { BankNameInput, onIfscChange } from '../components/BankField.tsx';
 import { ProfilePhotoModal } from '../components/Photo.tsx';
 
 const BLANK = { name: '', email: '', phone: '', gender: '', dob: '', doj: '', department: '', designation: '', branch_id: '', manager_id: '', employment_type: 'Full-time', monthly_gross: '', role: 'employee',
@@ -13,7 +14,7 @@ const BLANK = { name: '', email: '', phone: '', gender: '', dob: '', doj: '', de
 
 export function Employees() {
   const { user, can, isGlobal } = useAuth();
-  const { branches, banks, employees, reloadMeta, today } = useApp();
+  const { branches, employees, reloadMeta, today } = useApp();
   const { toast, fail } = useToast();
   const nav = useNavigate();
   const { data, loading, error, reload } = useApi<any[]>('/employees');
@@ -137,11 +138,9 @@ export function Employees() {
                 <Field label="Aadhaar"><input className="input" maxLength={12} inputMode="numeric" disabled={self} {...bind('aadhaar')} /></Field>
                 <Field label="UAN (PF)"><input className="input" maxLength={12} {...bind('uan')} /></Field>
                 <Field label="ESI number"><input className="input" maxLength={17} {...bind('esi_no')} /></Field>
-                <Field label="Bank name" hint={banks.length ? 'From the Bank master (ERP)' : undefined}>{banks.length
-                  ? <select className="input" disabled={self} {...bind('bank_name')}><option value="">Select bank</option>{form?.bank_name && !banks.some((b) => b.name === form?.bank_name) && <option value={form?.bank_name}>{form?.bank_name}</option>}{banks.map((b) => <option key={b.code} value={b.name}>{b.name}</option>)}</select>
-                  : <input className="input" disabled={self} {...bind('bank_name')} />}</Field>
-                <Field label="Account number"><input className="input" inputMode="numeric" disabled={self} {...bind('bank_account')} /></Field>
-                <Field label="IFSC"><input className="input uppercase" maxLength={11} disabled={self} {...bind('ifsc')} /></Field>
+                <Field label="IFSC" hint="The bank is filled in from the IFSC"><input className="input uppercase" maxLength={11} disabled={self} value={form?.ifsc ?? ''} onChange={(e) => onIfscChange(e.target.value, form?.bank_name ?? '', (ifsc, bank_name) => setForm((p: any) => ({ ...p, ifsc, bank_name })))} /></Field>
+                <Field label="Bank name"><BankNameInput key={form?.id ?? 'new'} value={form?.bank_name ?? ''} ifsc={form?.ifsc ?? ''} disabled={!!self} onChange={(v) => setForm((p: any) => ({ ...p, bank_name: v }))} /></Field>
+                <Field label="Account number"><input className="input" inputMode="numeric" maxLength={18} disabled={self} {...bind('bank_account')} /></Field>
               </div></fieldset>
           </form>
         )}

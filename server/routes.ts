@@ -22,6 +22,7 @@ import { punchWithPhoto, policyFor } from './photos.ts';
 import { privacyCtx, privacySql, salaryVisibleSql, canSeeEmployee, canSeeSalary, guardSlip, logSensitiveAccess } from './privacy.ts';
 import { listCustomRoles, createCustomRole, updateCustomRole, setCustomRoleActive } from './customRoles.ts';
 import { SCOPE_STATEMENT } from '../shared/roles.ts';
+import { BANK_NAME_RE } from '../shared/banks.ts';
 
 const h = (fn: Handler) => (req: Request, res: Response) => fn(req as Req, res);
 export const api = express.Router();
@@ -62,11 +63,10 @@ api.get('/companies', h((req, res) => {
   need(req.user, 'settings', 'view');
   res.json(all('SELECT c.*, (SELECT COUNT(*) FROM branches b WHERE b.company = c.name AND b.active = 1) AS branches FROM companies c ORDER BY c.active DESC, c.name'));
 }));
-/** when the ERP has sent a bank master, an employee's bank must be chosen from it */
+/** An employee's salary bank: any bank in India. The ERP Bank master lists the company's own accounts, so it cannot limit this. */
 function checkBank(name: unknown, previous?: unknown): void {
   if (!name || name === previous) return;
-  const list = all('SELECT name FROM banks WHERE active = 1');
-  if (list.length && !list.some((b) => b.name === name)) bad('Choose the bank from the Bank master (synced from the ERP).');
+  if (!BANK_NAME_RE.test(String(name).trim())) bad('Enter a valid bank name (2–80 letters, digits, spaces and & . , \' ( ) / -).');
 }
 api.get('/erp/status', h((req, res) => { need(req.user, 'settings', 'view'); res.json(erpStatus()); }));
 api.post('/erp/sync-now', h(async (req, res) => { need(req.user, 'settings', 'edit'); res.json({ result: await pullFromErp(req.user), status: erpStatus() }); }));
