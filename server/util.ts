@@ -1,5 +1,6 @@
 import { clockNow } from './clock.ts';
-import { canSeeEmployee, canSeeSalary, privacySql, userCanSeeEmployee, isOwner as isOwnerUser } from './privacy.ts';
+import { canSeeEmployee, canSeeSalary, privacySql, userCanSeeEmployee, isOwner as isOwnerUser, rolesOf } from './privacy.ts';
+import { CUSTOM_ROLE_PREFIX, FIXED_MODULES } from '../shared/customRoles.ts';
 import { isCalendarDate } from '../shared/dates.ts';
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
@@ -85,7 +86,33 @@ export function saveMatrix(input: any): void {
   matrixCache = null;
 }
 export const invalidateMatrix = () => { matrixCache = null; };
-export const can = (u: SessionUser, module: string, action: Action): boolean => loadMatrix()[u.role]?.[module]?.includes(action) ?? false;
+/** Effective module permissions of a user: their access profile's matrix row, narrowed by any custom roles they hold.
+ *  A custom role only removes actions (profile AND role), never adds one, so it cannot escalate privileges. Users without
+ *  custom roles get exactly the profile row, as before. Read fresh from the database once per request object, so a role
+ *  change made through another server instance applies on the next request. */
+const permsMemo = new WeakMap<object, Record<string, Action[]>>();
+export function permissionsFor(u: { id: string; role: string; roles?: string[] }): Record<string, Action[]> {
+  const hit = permsMemo.get(u);
+  if (hit) return hit;
+  const base = loadMatrix()[u.role as Role] ?? {};
+  let out = base;
+  const custom = (u.roles ?? rolesOf(u.id)).filter((r) => r.startsWith(CUSTOM_ROLE_PREFIX));
+  if (custom.length) {
+    const rows = all('SELECT permissions FROM custom_roles WHERE key IN (SELECT value FROM json_each(?))', JSON.stringify(custom));
+    if (rows.length) {
+      const allowed = new Map<string, Set<string>>();
+      for (const r of rows) for (const [mod, acts] of Object.entries(JSON.parse(r.permissions) as Record<string, string[]>)) {
+        if (!allowed.has(mod)) allowed.set(mod, new Set());
+        for (const a of acts) allowed.get(mod)!.add(a);
+      }
+      out = {};
+      for (const [mod, acts] of Object.entries(base)) out[mod] = FIXED_MODULES.includes(mod) ? acts : acts.filter((a) => allowed.get(mod)?.has(a));
+    }
+  }
+  permsMemo.set(u, out);
+  return out;
+}
+export const can = (u: SessionUser, module: string, action: Action): boolean => permissionsFor(u)[module]?.includes(action) ?? false;
 export function need(u: SessionUser, module: string, action: Action): void {
   if (!can(u, module, action)) forbid(`Your role does not have “${action}” access to this module.`);
 }
@@ -189,12 +216,11 @@ export function notifyEmployee(employeeId: string | null, title: string, body: s
 }
 /** Notify everyone who can approve in `module` for the given branch (excluding one user) */
 export function notifyApprovers(module: string, branchId: string | null, exceptUserId: string, title: string, body: string, link: string, roles?: Role[], aboutEmployee?: string | null): void {
-  const m = loadMatrix();
   const rows = all("SELECT u.id, u.role, e.branch_id FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.status = 'active'");
   for (const r of rows) {
     if (r.id === exceptUserId) continue;
     if (roles && !roles.includes(r.role)) continue;
-    if (!m[r.role as Role]?.[module]?.includes('approve')) continue;
+    if (!permissionsFor({ id: r.id, role: r.role })[module]?.includes('approve')) continue;
     if (r.role === 'manager' && r.branch_id !== branchId) continue;
     if (r.role === 'employee') continue;
     // restricted / owner-private employees are never named to users who cannot see them

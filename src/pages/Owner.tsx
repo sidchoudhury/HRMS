@@ -9,6 +9,7 @@ import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtDateTime, inr } from '../lib/format.ts';
 import { Badge, Button, Card, CardHeader, Empty, Field, Modal, PageHeader, Spinner, Table, Tabs } from '../components/ui.tsx';
 import { PRIVACY_LEVELS, PRIVACY_LABEL, GRANT_SCOPES } from '../../shared/roles.ts';
+import { useRolesSync } from '../lib/roleSync.ts';
 
 type Tab = 'vault' | 'create' | 'classify' | 'grants' | 'roles' | 'access';
 const TONE: Record<number, string> = { 1: 'neutral', 2: 'warn', 3: 'info', 4: 'bad' };
@@ -250,20 +251,21 @@ function Roles({ run }: { run: Run }) {
   const { toast } = useToast();
   const r = useApi<any>('/owner/roles');
   const [pick, setPick] = useState<Record<string, string>>({});
+  useRolesSync(r.reload);   // roles created in another session appear here without a reload
   if (r.loading && !r.data) return <Spinner />;
   const cat: any[] = r.data?.catalogue ?? [];
   const assign = (userId: string) => run(async () => { await api.post('/owner/roles', { user_id: userId, role: pick[userId] }); toast('Role assigned'); r.reload(); });
   const revoke = (id: string) => run(async () => { await api.post(`/owner/roles/${id}/revoke`); toast('Role removed'); r.reload(); });
   return (
     <Card>
-      <CardHeader icon={Users} title="Business roles" subtitle="A user can hold several roles. Each must match the user's access profile. Business Owner, Authorized Director and Confidential Payroll Officer need your password confirmation." />
+      <CardHeader icon={Users} title="Business roles" subtitle="A user can hold several roles. Each built-in role must match the user's access profile. Custom roles fit any profile but only narrow it: the user keeps just the actions their profile and the role both allow. Business Owner, Authorized Director and Confidential Payroll Officer need your password confirmation." />
       <Table head={['User', 'Access profile', 'Business roles', 'Add role']}>
         {(r.data?.users ?? []).map((u: any) => (
           <tr key={u.id}>
             <td className="td"><p className="font-semibold">{u.name ?? u.email}</p><p className="muted text-xs">{u.code ?? ''} {u.status !== 'active' ? `· ${u.status}` : ''}</p></td>
             <td className="td text-sm">{u.role.replace('_', ' ')}</td>
             <td className="td"><div className="flex flex-wrap gap-1">{u.business_roles.map((b: any) => <span key={b.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs dark:bg-slate-800">{cat.find((c) => c.key === b.role)?.label ?? b.role}<button type="button" aria-label={`Remove ${b.role}`} className="text-rose-600" onClick={() => revoke(b.id)}>×</button></span>)}</div></td>
-            <td className="td"><div className="flex gap-2"><select className="input !py-1 text-xs" value={pick[u.id] ?? ''} onChange={(e) => setPick((p) => ({ ...p, [u.id]: e.target.value }))}><option value="">Choose…</option>{cat.filter((c) => c.base === u.role).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select>
+            <td className="td"><div className="flex gap-2"><select className="input !py-1 text-xs" value={pick[u.id] ?? ''} onChange={(e) => setPick((p) => ({ ...p, [u.id]: e.target.value }))}><option value="">Choose…</option>{cat.filter((c) => c.base === u.role).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}{cat.some((c) => c.custom) && <optgroup label="Custom roles (narrow access only)">{cat.filter((c) => c.custom).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</optgroup>}</select>
               <Button size="sm" disabled={!pick[u.id]} onClick={() => assign(u.id)}>Add</Button></div></td>
           </tr>
         ))}
