@@ -174,7 +174,7 @@ None external. `HRMS_OWNER_EMAILS` must be set in the hosting environment by who
 
 ## Part 1 (Ultimate Enterprise Master Implementation): Talent lifecycle
 
-Branch `claude/part1-talent-lifecycle` (from `main` @ `af7fb8e`). **Not merged and not deployed.** **No database migration**: new state lives in existing JSON columns (`lifecycle.extras`, `records.data`) and two new settings keys (`letter_templates`, `letter_template_history`). No table or row is dropped or rewritten.
+Branch `claude/part1-talent-lifecycle` (from `main` @ `af7fb8e`). **Merged to `main` with Part 2 (sidchoudhury/HRMS#10) and deployed to production on 30 Dec 2026.** **No database migration**: new state lives in existing JSON columns (`lifecycle.extras`, `records.data`) and two new settings keys (`letter_templates`, `letter_template_history`). No table or row is dropped or rewritten.
 
 | Module | Status | Where |
 |---|---|---|
@@ -194,7 +194,7 @@ Notes and limits:
 
 ## Part 2: Third-Party Workforce, GPS, Employee Onboarding, Electrical Tools Lab
 
-Branch `claude/part2-workforce-gps-onboarding-tools` (from Part 1 `f140f66`). Pushed with a preview deployment; **not merged and not deployed to production.** Migrations 8–11 were applied to the live database on 30 Dec 2026 with owner approval (see `INDOHRMS_DATABASE_MIGRATION.md`). All Part 1 and earlier features are preserved (full suite passes).
+Branch `claude/part2-workforce-gps-onboarding-tools` (from Part 1 `f140f66`). **Merged to `main` (sidchoudhury/HRMS#10) and deployed to production on 30 Dec 2026.** Migrations 8–11 were applied to the live database on 30 Dec 2026 with owner approval (see `INDOHRMS_DATABASE_MIGRATION.md`). All Part 1 and earlier features are preserved (full suite passes).
 
 | Module | Status | Where |
 |---|---|---|
