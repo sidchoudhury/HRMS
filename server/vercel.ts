@@ -44,7 +44,36 @@ const KEEP_BACKUPS = 15;
 const ERP_CHECK_MS = 60_000;
 
 let pool: pg.Pool;
-const db = () => pool || (pool = new pg.Pool({ connectionString: URL_, max: 3, idleTimeoutMillis: 10000 }));
+const db = () => pool || (pool = new pg.Pool({ connectionString: URL_, max: 3, idleTimeoutMillis: 10000, connectionTimeoutMillis: 15000 }));
+
+/** Vercel stops a request after 60 s. A writer session that has sat idle inside its transaction for longer than this
+ *  belongs to a request that was killed mid-save (its connection was never closed), so it can never release the lock. */
+const ORPHAN_SECS = 90;
+const LOCK_WAIT_MS = 25_000;
+const REQUEST_BUDGET_MS = 55_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Takes the writer lock inside the open transaction on `c`, waiting at most LOCK_WAIT_MS.
+ * A lock held by an abandoned session (idle in its transaction for over ORPHAN_SECS) is freed by ending that session;
+ * no other session is ever touched. Every locked transaction also expires by itself if it is ever abandoned.
+ */
+async function acquireLock(c: pg.ClientBase): Promise<void> {
+  await c.query(`set local idle_in_transaction_session_timeout = '${ORPHAN_SECS}s'`);
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    if ((await c.query('select pg_try_advisory_xact_lock($1) as ok', [LOCK])).rows[0].ok) return;
+    const stale = await c.query(
+      `select a.pid, extract(epoch from now() - a.state_change)::int as idle from pg_locks l join pg_stat_activity a on a.pid = l.pid
+        where l.locktype = 'advisory' and l.classid = 0 and l.objid = $1 and l.objsubid = 1 and l.granted and a.pid <> pg_backend_pid()
+          and a.state like 'idle in transaction%' and now() - a.state_change > make_interval(secs => $2)`, [LOCK, ORPHAN_SECS]);
+    for (const r of stale.rows) {
+      console.warn(`[cloud] writer lock held by an abandoned session (idle ${r.idle}s in its transaction); ending it`);
+      await c.query('select pg_terminate_backend($1)', [r.pid]);
+    }
+    if (Date.now() > deadline) throw new Error('writer lock busy: another save is still running');
+    await sleep(stale.rowCount ? 100 : 500);
+  }
+}
 
 type Mods = { dbm: typeof import('./db.ts'); app: (req: IncomingMessage, res: ServerResponse) => void; erp: typeof import('./erp.ts'); bootstrap: () => void };
 let mods: Mods | null = null;
@@ -172,7 +201,7 @@ async function cycle(exclusive: boolean, work: () => Promise<void>): Promise<boo
   const c = await db().connect();
   try {
     await c.query('begin');
-    await c.query('select pg_advisory_xact_lock($1)', [LOCK]);
+    await acquireLock(c);
     const row = (await c.query('select ver from hrms_db where id = 1')).rows[0];
     if (!row) {                                                      // first run: build a new database and store it
       m.dbm.replaceDbFile(() => { /* start empty */ });
@@ -203,7 +232,7 @@ async function save(m: Mods, _x: boolean): Promise<boolean> {
   const c = await db().connect();
   try {
     await c.query('begin');
-    await c.query('select pg_advisory_xact_lock($1)', [LOCK]);
+    await acquireLock(c);
     const r = await c.query('update hrms_db set data = $1, ver = ver + 1, updated_at = now() where id = 1 and ver = $2 returning ver', [zlib.gzipSync(fs.readFileSync(m.dbm.DB_FILE)), localVer]);
     if (r.rowCount) { await syncBackupsUp(c); localVer = Number(r.rows[0].ver); } else localVer = -1;
     unsaved = false;   // someone else saved first: drop ours, reload next time
@@ -283,10 +312,17 @@ export default function handler(req: IncomingMessage, res: ServerResponse): Prom
     return Promise.resolve();
   }
   // one request at a time per function instance: the engine is synchronous and shares one database connection
-  const run = queue.then(() => serve(req, res)).catch((e) => {
+  // A request that has not finished within REQUEST_BUDGET_MS is answered with "busy" and the queue moves on, so one
+  // stuck request can never block every later request on this instance (its own work is left to finish or fail).
+  const guarded = () => new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(Object.assign(new Error('request exceeded its time budget'), { busy: true })), REQUEST_BUDGET_MS);
+    serve(req, res).then(() => { clearTimeout(t); resolve(); }, (e) => { clearTimeout(t); reject(e); });
+  });
+  const run = queue.then(guarded).catch((e) => {
     console.error('[cloud] request failed:', e);
     if (!res.headersSent) { res.statusCode = 500; res.setHeader('content-type', 'application/json'); }
-    if (!res.writableEnded) (Object.getPrototypeOf(res).end as (...a: unknown[]) => void).call(res, JSON.stringify({ error: dbError(e) || 'Something went wrong on the server. The error has been logged.' }));
+    if (!res.headersSent && (e as { busy?: boolean })?.busy) res.statusCode = 503;
+    if (!res.writableEnded) (Object.getPrototypeOf(res).end as (...a: unknown[]) => void).call(res, JSON.stringify({ error: (e as { busy?: boolean })?.busy ? 'The server is busy right now. Please try again in a moment.' : dbError(e) || 'Something went wrong on the server. The error has been logged.' }));
   });
   queue = run;
   return run;
