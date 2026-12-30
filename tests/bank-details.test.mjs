@@ -58,7 +58,7 @@ test('HR can save any bank on the employee record; invalid names are refused', a
   assert.equal((await hr.patch(`/employees/${emp.id}`, { bank_name: 'x' })).status, 400);
 });
 
-test('browser: bank proof upload offers all banks, fills the bank from the IFSC and accepts another bank', { skip: !pw && 'playwright not installed' }, async () => {
+test('browser: bank proof upload offers standard banks only, fills the bank from the IFSC and accepts another bank', { skip: !pw && 'playwright not installed' }, async () => {
   const e = await makeEmployee(hr, { name: 'Browser Bank Person' });
   await loginNew(srv, e);
   const browser = await pw.chromium.launch();
@@ -77,7 +77,8 @@ test('browser: bank proof upload offers all banks, fills the bank from the IFSC 
     await dlg.getByRole('combobox').first().selectOption({ label: 'Bank Proof (cancelled cheque / passbook)' });
     const bank = dlg.getByLabel('Bank name', { exact: true });
     const labels = await bank.locator('option').allTextContents();
-    assert.ok(labels.includes('State Bank of India') && labels.includes('HDFC Bank') && labels.includes('Axis Bank - Company Current A/c'), 'reference banks and Bank master both offered');
+    assert.ok(labels.includes('State Bank of India') && labels.includes('HDFC Bank') && labels.includes('Axis Bank'), 'standard bank names offered');
+    assert.ok(!labels.some((l) => /company|current a\/c/i.test(l)), 'the company Bank master accounts (branch / account labels) are not offered to employees');
     assert.ok(labels.length > 40);
     await dlg.getByLabel('IFSC', { exact: true }).fill('sbin0001083');
     assert.equal(await bank.inputValue(), 'State Bank of India', 'bank filled from IFSC');

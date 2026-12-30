@@ -1,13 +1,12 @@
-// Bank name picker for an EMPLOYEE's salary account: common Indian banks plus the ERP Bank master, or any other bank typed in.
+// Bank name picker for an EMPLOYEE's salary account: common Indian bank names, or any other bank typed in.
+// The company's own Bank master accounts (named with the company's branch / account labels) are deliberately not listed here.
 import { useState } from 'react';
-import { useApp } from '../lib/ctx.tsx';
 import { bankFromIfsc, bankOptions } from '../../shared/banks.ts';
 
 const OTHER = '__other__';
 
 export function BankNameInput({ value, onChange, ifsc = '', disabled, required, label = 'Bank name' }: { value: string; onChange: (v: string) => void; ifsc?: string; disabled?: boolean; required?: boolean; label?: string }) {
-  const { banks } = useApp();
-  const options = bankOptions(banks.map((b) => b.name));
+  const options = bankOptions();
   const listed = !value || options.some((o) => o.toLowerCase() === value.toLowerCase());
   const [other, setOther] = useState(!listed);
   const suggested = bankFromIfsc(ifsc);
