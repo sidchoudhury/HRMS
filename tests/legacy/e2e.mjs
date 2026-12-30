@@ -12,7 +12,8 @@ async function login(identifier, password) {
   };
   return { ...j, cookie, get: (p) => call('GET', p), post: (p, b) => call('POST', p, b ?? {}), patch: (p, b) => call('PATCH', p, b), del: (p) => call('DELETE', p), put: (p, b) => call('PUT', p, b) };
 }
-const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+// fresh-server.sh pins the server's test clock and passes that day as HRMS_TODAY; without it, today's IST date is used.
+const today = process.env.HRMS_TODAY || new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const nextWorkday = (from) => { let d = from; while (new Date(d).getUTCDay() === 0 || d.endsWith('-12-25') || d.endsWith('-01-26')) d = addDays(d, 1); return d; };
 
