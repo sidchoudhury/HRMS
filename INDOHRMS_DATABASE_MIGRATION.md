@@ -94,8 +94,16 @@ DELETE FROM schema_migrations WHERE version = 5;
 ## Part 1 (talent lifecycle): no migration
 No schema change. Probation stage data is stored in `lifecycle.extras.probation`; interviews, offers and résumé references are stored in candidate `records.data`; letter workflow fields are stored in `hr-letters` `records.data`; templates go in the `settings` keys `letter_templates` and `letter_template_history`; résumé files go in the existing private file store under `resumes/`. Existing rows are read as before. Fields are only added when someone acts on a record.
 
-## Part 2: migrations 8–11 (NOT applied to live data)
-Branch `claude/part2-workforce-gps-onboarding-tools`. **Needs explicit owner approval before it touches the live database.** Because preview deployments share the production database (see the warning above), the branch has **not been pushed**: a preview deployment would run these migrations on its first request.
+## Part 2: migrations 8–11 (applied to live data, 30 Dec 2026)
+Branch `claude/part2-workforce-gps-onboarding-tools`.
+
+**Live migration record**
+- **Approved by the owner** ("Approve live migration"), then the branch was pushed.
+- **Applied at 03:49:53 UTC on 30 Dec 2026** on the shared Neon database, by the first request to the branch's preview deployment `dpl_ABsym1HR4LgcScD1CxZofEaYZR8Y` (commit `53f63f1`).
+- **Backup first:** `zkc_hrms_2026-12-30T03-49-53_premigrate8.sqlite` (Settings → Backups).
+- **Log lines:** `[migrate] Applied 8 …`, `Applied 9 …`, `Applied 10 …`, `Applied 11 …`.
+- **Checks afterwards:** no error or fatal log entries besides the existing Postgres SSL-mode notice; production (still on `main` code) answers `/api/health` 200; old code ignores the new tables and the new nullable columns.
+- **Not merged to `main` and not deployed to production.**
 
 All four are additive. No table is dropped, no column is removed, no row is rewritten. Each runs after an automatic `premigrateN` backup and has a `down` script.
 
@@ -116,4 +124,3 @@ Settings keys added on first use (no migration): `onboarding_document_rules`, `o
 
 **Rollback:** run the `down` scripts (drop the new tables; drop `gps_pings.session_id` and its index; drop the two `documents` columns), or restore `…_premigrate8.sqlite`. Rolling back loses third-party, GPS-session, registration-draft and custody data written after the migration; archived document versions would become current rows again only if restored from backup.
 
-**Before pushing, choose one:** (1) give previews their own database (Neon branch); (2) turn off automatic preview deployments; or (3) explicitly approve migrations 8–11 on live data.

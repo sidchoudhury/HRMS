@@ -194,7 +194,7 @@ Notes and limits:
 
 ## Part 2: Third-Party Workforce, GPS, Employee Onboarding, Electrical Tools Lab
 
-Branch `claude/part2-workforce-gps-onboarding-tools` (from Part 1 `f140f66`). **Not pushed, not merged, not deployed.** Needs migrations 8–11 (see `INDOHRMS_DATABASE_MIGRATION.md`), which need owner approval before touching live data. All Part 1 and earlier features are preserved (full suite passes).
+Branch `claude/part2-workforce-gps-onboarding-tools` (from Part 1 `f140f66`). Pushed with a preview deployment; **not merged and not deployed to production.** Migrations 8–11 were applied to the live database on 30 Dec 2026 with owner approval (see `INDOHRMS_DATABASE_MIGRATION.md`). All Part 1 and earlier features are preserved (full suite passes).
 
 | Module | Status | Where |
 |---|---|---|
