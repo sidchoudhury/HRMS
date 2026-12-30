@@ -131,9 +131,17 @@ export function permissionsFor(u: { id: string; role: string; roles?: string[] }
   const hit = permsMemo.get(u);
   if (hit) return hit;
   const custom = (u.roles ?? rolesOf(u.id)).filter((r) => r.startsWith(CUSTOM_ROLE_PREFIX));
-  const out = effectivePermissions(u.role, custom, accessOf(u).front_desk);
+  let out = effectivePermissions(u.role, custom, accessOf(u).front_desk);
+  // a joiner registered through Onboarding signs in for self-service onboarding only, until HR approves the final review (activation)
+  if (pendingActivation((u as { employee_id?: string | null }).employee_id)) out = PRE_ACTIVATION;
   permsMemo.set(u, out);
   return out;
+}
+/** Modules open to a registered joiner before activation: their own onboarding (joining form, documents, policies) and provisioning acknowledgement. */
+export const PRE_ACTIVATION: Record<string, Action[]> = { onboarding: ['view', 'create'], provisioning: ['view'] };
+export function pendingActivation(employeeId: string | null | undefined): boolean {
+  if (!employeeId) return false;
+  return !!get("SELECT 1 AS x FROM onboarding_registrations r JOIN lifecycle l ON l.employee_id = r.employee_id WHERE r.employee_id = ? AND r.status = 'created' AND l.onboarding_status != 'completed'", employeeId);
 }
 export const can = (u: SessionUser, module: string, action: Action): boolean => permissionsFor(u)[module]?.includes(action) ?? false;
 export function need(u: SessionUser, module: string, action: Action): void {

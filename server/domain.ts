@@ -205,6 +205,7 @@ export function processPayroll(month: string, user: SessionUser): Row {
     // an employee whose Full & Final settlement already pays this month's salary is left out, so the salary is never paid twice
     const settled = new Set(recs('fnf-settlements', "AND status IN ('pending','approved','paid')").filter((f) => String(f.data.last_working_day ?? '').slice(0, 7) === month
       && Number((f.data.earnings ?? [])[0]?.amount) > 0).map((f) => f.employee_id as string));
+    const awaiting = new Set(all("SELECT r.employee_id FROM onboarding_registrations r JOIN lifecycle l ON l.employee_id = r.employee_id WHERE r.status = 'created' AND l.onboarding_status != 'completed'").map((r) => r.employee_id as string));
     // every employee must be covered by statutory rules before anything is written: unsupported months and states stay blocked
     const blocked: string[] = [];
     for (const e of emps) { try { employeeRules(e, month); } catch (err) { blocked.push(`${e.code}: ${(err as Error).message}`); } }
@@ -214,9 +215,11 @@ export function processPayroll(month: string, user: SessionUser): Row {
     else run("INSERT INTO payroll_runs (id, month, status) VALUES (?,?, 'processed')", id, month);
     flagStalePunches();   // open punches that were never closed become visible “missing punch” days before pay is calculated
     const totals = { employees: 0, gross: 0, deductions: 0, net: 0, employer_pf: 0, employer_esi: 0, lop_days: 0, missing_punches: 0, overtime_hours: 0,
-      settled_via_fnf: 0, rule_ids: [] as string[], unreviewed_rules: [] as string[] };
+      settled_via_fnf: 0, awaiting_onboarding: 0, awaiting_onboarding_codes: [] as string[], rule_ids: [] as string[], unreviewed_rules: [] as string[] };
     for (const e of emps) {
       if (settled.has(e.id)) { totals.settled_via_fnf++; continue; }
+      // a joiner registered through Onboarding is paid only once HR has approved the onboarding (employee activation); listed in the run totals
+      if (awaiting.has(e.id)) { totals.awaiting_onboarding++; totals.awaiting_onboarding_codes.push(e.code); continue; }
       const p = computePayslip(e, month);
       run('INSERT INTO payslips (id, run_id, employee_id, branch_id, month, data, gross, deductions, net) VALUES (?,?,?,?,?,?,?,?,?)', uid('ps'), id, e.id, e.branch_id, month, JSON.stringify(p), p.gross_earned, p.total_deductions, p.net);
       totals.employees++; totals.gross += p.gross_earned; totals.deductions += p.total_deductions; totals.net += p.net;

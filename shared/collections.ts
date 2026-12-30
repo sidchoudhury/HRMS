@@ -116,7 +116,7 @@ export const COLLECTIONS: CollectionDef[] = [
     name: 'job-openings', label: 'Job Openings', singular: 'Job Opening', module: 'recruitment', branchField: true, manageRoles: MGMT,
     fields: [t('title', 'Job title', { required: true, table: true }), t('department', 'Department', { table: true }),
       n('openings', 'Openings', { table: true, min: 1 }), t('experience', 'Experience required'),
-      s('employment_type', 'Employment type', ['Full-time', 'Part-time', 'Contract', 'Internship'], { table: true }), ta('description', 'Job description')],
+      s('employment_type', 'Employment type', ['Full-time', 'Part-time', 'Contract', 'Internship'], { table: true }), ta('skills', 'Required skills (comma separated)'), ta('description', 'Job description')],
     initial: 'open',
     transitions: [
       { key: 'hold', label: 'Put on hold', from: ['open'], to: 'on_hold', by: ['editor'] },
@@ -129,14 +129,20 @@ export const COLLECTIONS: CollectionDef[] = [
     fields: [t('name', 'Candidate name', { required: true, table: true }), r('job_id', 'Applied for', 'job-openings', 'title', { required: true, table: true }),
       { key: 'email', label: 'Email', type: 'email' }, t('phone', 'Phone', { table: true }),
       s('source', 'Source', ['Referral', 'Job Portal', 'Walk-in', 'Consultant', 'Campus', 'Website']), n('experience_years', 'Experience (years)'),
-      n('expected_ctc', 'Expected monthly CTC (₹)'), d('interview_date', 'Interview date', { table: true }), ta('notes', 'Notes')],
+      n('expected_ctc', 'Expected monthly CTC (₹)'), d('interview_date', 'Interview date', { table: true }),
+      t('current_designation', 'Current / last designation'), t('previous_companies', 'Previous companies'), t('qualifications', 'Qualifications'),
+      ta('skills', 'Skills (comma separated)'), ta('education', 'Education'), ta('work_experience', 'Work experience'), ta('notes', 'Notes')],
     initial: 'applied',
+    // pipeline: applied → screening → technical round → HR interview → offered → hired ('interview' is the earlier single interview stage)
+    statuses: ['applied', 'screening', 'technical', 'interview', 'hr_interview', 'offered', 'hired', 'rejected'],
     transitions: [
       { key: 'screen', label: 'Move to screening', from: ['applied'], to: 'screening', by: ['editor'] },
+      { key: 'technical', label: 'Technical round', from: ['screening'], to: 'technical', by: ['editor'] },
       { key: 'interview', label: 'Schedule interview', from: ['screening'], to: 'interview', by: ['editor'], fields: [d('interview_date', 'Interview date', { required: true })] },
-      { key: 'offer', label: 'Make offer', from: ['interview'], to: 'offered', by: ['editor'], roles: HRA, tone: 'good' },
+      { key: 'hr_interview', label: 'HR interview', from: ['technical', 'interview'], to: 'hr_interview', by: ['editor'] },
+      { key: 'offer', label: 'Make offer', from: ['interview', 'technical', 'hr_interview'], to: 'offered', by: ['editor'], roles: HRA, tone: 'good' },
       { key: 'hire', label: 'Mark hired', from: ['offered'], to: 'hired', by: ['editor'], roles: HRA, tone: 'good' },
-      { key: 'reject', label: 'Reject', from: ['applied', 'screening', 'interview', 'offered'], to: 'rejected', by: ['editor'], fields: [remarks], tone: 'bad' },
+      { key: 'reject', label: 'Reject', from: ['applied', 'screening', 'interview', 'technical', 'hr_interview', 'offered'], to: 'rejected', by: ['editor'], fields: [remarks], tone: 'bad' },
     ],
   },
   {
@@ -288,10 +294,12 @@ export const COLLECTIONS: CollectionDef[] = [
   },
   {
     name: 'gate-passes', label: 'Gate Passes', singular: 'Gate Pass', module: 'gate_pass', owner: 'required', ownerEditableIn: ['pending'],
-    fields: [s('visit_type', 'Visit type', ['Customer Visit', 'Branch Visit'], { required: true, table: true }), t('destination', 'Customer / branch name', { required: true, table: true }),
+    fields: [s('visit_type', 'Visit type', ['Customer Visit', 'Branch Visit', 'Tool Movement'], { required: true, table: true }), t('destination', 'Customer / branch name', { required: true, table: true }),
       t('address', 'Destination address'), n('dest_lat', 'Destination latitude', { min: -90, max: 90 }), n('dest_lng', 'Destination longitude', { min: -180, max: 180 }),
       d('date', 'Date', { required: true, table: true }), tm('expected_out', 'Expected out', { required: true, table: true }), tm('expected_return', 'Expected return', { required: true, table: true }),
-      ta('purpose', 'Purpose of visit', { required: true }), t('out_at', 'Actual out', { computed: true }), t('returned_at', 'Actual return', { computed: true }), t('verified_by', 'Return verified by', { computed: true })],
+      ta('purpose', 'Purpose of visit', { required: true }), t('out_at', 'Actual out', { computed: true }), t('returned_at', 'Actual return', { computed: true }), t('verified_by', 'Return verified by', { computed: true }),
+      // tool movement passes are raised from the Electrical Tools Lab, which fills these from the custodian's active custody
+      t('tools_summary', 'Tools carried', { computed: true })],
     initial: 'pending',
     transitions: [...approval({ roles: ['manager', 'super_admin'] }),
       { key: 'depart', label: 'Mark departure', from: ['approved'], to: 'out', by: ['owner'] },
@@ -336,7 +344,8 @@ export const COLLECTIONS: CollectionDef[] = [
   },
   {
     name: 'geofence-events', label: 'Geofence Events', singular: 'Geofence Event', module: 'gps', owner: 'required', noCreate: true,
-    fields: [s('event', 'Event', ['ENTER', 'EXIT'], { table: true }), t('branch_name', 'Branch geofence', { table: true }), t('at', 'Time', { table: true }), n('distance_m', 'Distance from branch (m)', { table: true })],
+    fields: [s('event', 'Event', ['ENTER', 'EXIT'], { table: true }), t('branch_name', 'Geofence (branch or site)', { table: true }), s('kind', 'Geofence type', ['branch', 'site'], { table: true }),
+      t('at', 'Time', { table: true }), n('distance_m', 'Distance from geofence centre (m)', { table: true }), t('session_id', 'Tracking session')],
   },
 
   // ───────── Projects & Lab ─────────
@@ -363,25 +372,36 @@ export const COLLECTIONS: CollectionDef[] = [
   {
     name: 'lab-tools', label: 'Tool Custody', singular: 'Lab Tool', module: 'tools_lab', owner: 'optional', ownerLabel: 'Custodian', branchField: true, manageRoles: ['super_admin', 'manager'],
     fields: [t('name', 'Instrument / tool', { required: true, table: true }), t('tool_id', 'Tool ID', { required: true, table: true }), t('make', 'Make / model', { table: true }),
-      t('serial_no', 'Serial no.'), t('range', 'Range / accuracy'), t('location', 'Storage location', { table: true }), d('calibration_due', 'Calibration due', { table: true })],
+      t('serial_no', 'Serial no.'), t('range', 'Range / accuracy'), t('location', 'Storage location', { table: true }), d('calibration_due', 'Calibration due', { table: true }),
+      // Part 2 tool master fields (all optional, so records created earlier stay valid)
+      t('category', 'Category', { table: true, hint: 'Managed in Electrical Tools Lab → Categories' }), t('brand', 'Brand'), t('model', 'Model'), ta('description', 'Description'),
+      d('purchase_date', 'Purchase date'), n('purchase_value', 'Purchase value (₹)'), n('current_value', 'Current value (₹)'), t('supplier', 'Supplier'),
+      s('condition', 'Current condition', ['New', 'Good', 'Fair', 'Needs calibration', 'Damaged']), c('calibration_required', 'Calibration required'),
+      d('next_maintenance', 'Next maintenance due'), t('asset_id', 'Linked asset (Asset Inventory)', { computed: true })],
     initial: 'available',
+    statuses: ['available', 'issued', 'under_calibration', 'under_maintenance', 'damaged', 'missing', 'retired'],
     transitions: [
       { key: 'issue', label: 'Issue to custodian', from: ['available'], to: 'issued', by: ['editor'], assign: true, fields: [remarks] },
       { key: 'return', label: 'Return to store', from: ['issued'], to: 'available', by: ['editor'], unassign: true, fields: [s('return_condition', 'Condition on return', ['Good', 'Needs calibration', 'Damaged'], { required: true })] },
       { key: 'calibrate', label: 'Send for calibration', from: ['available'], to: 'under_calibration', by: ['editor'] },
       { key: 'calibrated', label: 'Back from calibration', from: ['under_calibration'], to: 'available', by: ['editor'], fields: [d('calibration_due', 'Next calibration due', { required: true })], tone: 'good' },
-      { key: 'retire', label: 'Retire', from: ['available'], to: 'retired', by: ['editor'], tone: 'bad' }],
+      { key: 'retire', label: 'Retire', from: ['available'], to: 'retired', by: ['editor'], tone: 'bad' },
+      { key: 'maintain', label: 'Send for maintenance / repair', from: ['available', 'damaged'], to: 'under_maintenance', by: ['editor'], fields: [remarks] },
+      { key: 'repaired', label: 'Back in service', from: ['under_maintenance', 'damaged'], to: 'available', by: ['editor'], fields: [remarks], tone: 'good' },
+      { key: 'found', label: 'Found / recovered', from: ['missing'], to: 'available', by: ['editor'], fields: [remarks], tone: 'good' }],
   },
   {
     name: 'lab-calibrations', label: 'Calibration Certificates', singular: 'Calibration Certificate', module: 'tools_lab', branchField: true, manageRoles: ['super_admin', 'manager'],
     fields: [r('tool_id', 'Tool', 'lab-tools', 'name', { required: true, table: true }), t('certificate_no', 'Certificate no.', { required: true, table: true }), t('agency', 'Calibration agency', { table: true }),
       t('nabl_cert_no', 'NABL accreditation no.', { table: true }), d('calibrated_on', 'Calibrated on', { required: true, table: true }), d('due_on', 'Next due', { required: true, table: true }),
-      s('result', 'Result', ['Pass', 'Pass with adjustment', 'Fail'], { required: true, table: true }), ta('remarks', 'Remarks')],
+      s('result', 'Result', ['Pass', 'Pass with adjustment', 'Fail'], { required: true, table: true }), ta('remarks', 'Remarks'),
+      d('certificate_expiry', 'Certificate expiry'), t('certificate_file', 'Certificate file', { computed: true })],
   },
   {
     name: 'lab-maintenance', label: 'Maintenance Logs', singular: 'Maintenance Log', module: 'tools_lab', branchField: true, manageRoles: ['super_admin', 'manager'],
     fields: [r('tool_id', 'Tool', 'lab-tools', 'name', { required: true, table: true }), d('date', 'Date', { required: true, table: true }),
-      s('type', 'Type', ['Preventive', 'Breakdown', 'Inspection', 'Repair'], { required: true, table: true }), t('performed_by', 'Performed by', { table: true }), n('cost', 'Cost (₹)', { table: true }), ta('description', 'Work done', { required: true })],
+      s('type', 'Type', ['Preventive', 'Breakdown', 'Inspection', 'Repair'], { required: true, table: true }), t('performed_by', 'Performed by', { table: true }), n('cost', 'Cost (₹)', { table: true }), ta('description', 'Work done', { required: true }),
+      s('repair_status', 'Repair status', ['Open', 'Closed'], { table: true }), s('condition_after', 'Condition after', ['Good', 'Fair', 'Needs calibration', 'Damaged']), d('next_due', 'Next maintenance due')],
   },
   {
     name: 'assets', label: 'Asset Inventory', singular: 'Asset', module: 'assets', owner: 'optional', ownerLabel: 'Assigned to', branchField: true, manageRoles: HRA,

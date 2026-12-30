@@ -8,6 +8,14 @@ import { authRouter, requireAuth, requirePasswordChanged } from './auth.ts';
 import { userAdminRouter } from './userAdmin.ts';
 import { engineRouter } from './engine.ts';
 import { api } from './routes.ts';
+import { probationRouter } from './probation.ts';
+import { recruitmentRouter } from './recruitment.ts';
+import { lettersRouter } from './letters.ts';
+import { dossierRouter } from './dossier.ts';
+import { thirdPartyRouter } from './thirdParty.ts';
+import { gpsRouter } from './gps.ts';
+import { onboardingRouter } from './onboarding.ts';
+import { toolsLabRouter } from './toolsLab.ts';
 import { photoRouter } from './photos.ts';
 import { ownerRouter } from './owner.ts';
 import { erpRouter } from './erp.ts';
@@ -38,7 +46,7 @@ export function createApiApp(): express.Express {
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/integrations/erp', erpRouter);
   // a temporary password must be replaced before anything else: only /auth/me, /auth/change-password and /auth/logout work until then
-  app.use('/api/v1', requireAuth, requirePasswordChanged, userAdminRouter, ownerRouter, photoRouter, api, engineRouter);
+  app.use('/api/v1', requireAuth, requirePasswordChanged, userAdminRouter, ownerRouter, photoRouter, probationRouter, recruitmentRouter, lettersRouter, dossierRouter, thirdPartyRouter, gpsRouter, onboardingRouter, toolsLabRouter, api, engineRouter);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'API route not found')));
 
   // API error handler — JSON only, never leaks stack traces

@@ -84,3 +84,25 @@ Dry run passed. The source database was not modified.   (md5 identical before/af
 - **Client refresh retry:** the client-side retry on 409 / 5xx / network error (`src/lib/api.ts`). The server side is tested.
 - **Login return-to-page:** returning to the original page after re-login.
 - **Load test** with many privacy-classified employees. `privacyCtx` reads all L2+ employees once per request, which is fine for hundreds but is not measured.
+
+## Part 1: talent lifecycle (branch `claude/part1-talent-lifecycle`)
+- `npx tsc --noEmit`: clean.
+- `npm test`: **89 / 89 pass** (85 earlier + 4 new: `probation`, `recruitment`, `letters`, `dossier`). The earlier `workflow` candidate → hire → convert test is unchanged and passes.
+- `npm run build:vercel`: builds.
+- Browser (Chromium, local server, synthetic demo data): probation dashboard and lifecycle; Kanban drag from Applied to Screening (saved and toasted); candidate profile; job openings; letter editor live preview, draft, templates; all 8 dossier tabs and calendar month navigation; the employee's own dossier and probation. No page errors. The only console errors were the 401 from the session probe on the login page.
+- Issued letter PDF rendered with `pdftoppm`: A4, letterhead, reference, seal and acceptance line.
+- Not tested: the AI résumé parser against the live Gemini model (no key in tests); the Postgres snapshot runtime with these routes; physical phones.
+
+## Part 2: third-party workforce, GPS, onboarding, tools lab (branch `claude/part2-workforce-gps-onboarding-tools`)
+- `npx tsc --noEmit`: clean.
+- `npm test`: **96 / 96 pass** (89 from Part 1 + 7 new: `third-party`, `gps`, `tools-lab`, 3 in `onboarding`, 1 onboarding browser test). `tests/migration.test.mjs` now upgrades a previous-version database through migrations 1–11 with payslip totals unchanged.
+- `npm run build:vercel`: builds.
+- Migration dry run on a synthetic version-7 database: passed (see `INDOHRMS_DATABASE_MIGRATION.md`).
+- What the new tests prove (synthetic data only):
+  - **Third-party:** company/worker uniqueness; workers never become employees or users and never appear in a processed payroll run; attendance correction keeps before/after history and needs re-approval; nobody approves their own entry or payment; Paid needs date, method and reference; duplicate live payment refused; HR sees no amounts; managers read-only in their branch; employees 403.
+  - **GPS:** no consent or no OUT gate pass → refused (pending and approved passes too); ping without a session refused; distance only from recorded points; ENTER/EXIT across two site geofences; auto-stop on return and punch-out; owner and manager stop; finance, another branch's manager and another employee cannot see a route; retention.
+  - **Onboarding:** rules default 3/4, change, survive restart, reset, audit, HR/admin only; Stage 03 blocked until mandatory documents are uploaded and unblocked when a rule is made optional; final review blocked until all 13 checks pass; self-approval refused; submit twice → one employee; duplicate PAN/phone refused; joiner restricted to onboarding before approval; **payroll run returns 201 and lists the joiner as awaiting onboarding**; approval activates; re-upload archives the earlier version; reject needs remarks; only the Super Admin reopens; the legacy complete-onboarding endpoint runs the same checks.
+  - **Tools lab:** no duplicate tool ID/serial; an existing asset is linked, not duplicated; issue refused for overdue/failed calibration; only the custodian acknowledges; single active custody; gate pass only for tools in the requester's custody and on one open pass; certificate stored privately and downloads audited; depreciation only after a rate is set; employee sees own tools only.
+  - **Onboarding browser test (Chromium):** seven tabs, rules modal 3/4, wizard blocks an empty step, four steps filled, draft saved, salary recalculated, employee created with an EMP code, Stage 03 shows the missing mandatory documents and keeps the button disabled, Aadhaar uploaded through the UI, induction/checklist/final review render with approval disabled, Settings → Onboarding Document Rules saves 4 mandatory and resets to 3. No page errors.
+- Browser smoke (merged build) as Super Admin, HR, Manager and Employee: Third-Party (8 tabs), GPS (5), Tools Lab (5), Onboarding (7), Settings (7), Gate Pass, Provisioning, Payroll; every tab clicked; no page errors and no 5xx responses. Map tiles are blocked by this sandbox's network (expected).
+- Not tested: background GPS (not possible in a browser); camera capture on a physical phone; the Postgres snapshot runtime with migrations 8–11 (needs approval); live data.

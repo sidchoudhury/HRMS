@@ -47,7 +47,7 @@ export function PayslipDoc({ slip }: { slip: any }) {
   );
 }
 
-function SlipModal({ id, onClose }: { id: string | null; onClose: () => void }) {
+export function SlipModal({ id, onClose }: { id: string | null; onClose: () => void }) {
   const slip = useApi<any>(id ? `/payslips/${id}` : null);
   return (
     <Modal open={!!id} onClose={onClose} size="xl" title="Payslip" footer={<><Button variant="secondary" onClick={onClose}>Close</Button><PrintButton label="Download / Print payslip" /></>}>

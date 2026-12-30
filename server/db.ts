@@ -218,6 +218,85 @@ export const MIGRATIONS: { version: number; name: string; up: string; down?: str
     ALTER TABLE custom_roles DROP COLUMN active;
     DELETE FROM schema_migrations WHERE version = 7;
   ` },
+  // ── Part 2 (each module owns one migration; all additive: new tables / nullable columns only) ──
+  { version: 8, name: 'third-party workforce: parent companies, workers, attendance with correction history, payments (separate from employee payroll)', up: `
+    CREATE TABLE IF NOT EXISTS tp_companies (
+      id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, contact_person TEXT, contact_phone TEXT, email TEXT, address TEXT,
+      gstin TEXT UNIQUE, contract_start TEXT, contract_end TEXT, branch_ids TEXT NOT NULL DEFAULT '[]', service_type TEXT, status TEXT NOT NULL DEFAULT 'active',
+      documents TEXT NOT NULL DEFAULT '[]', created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tp_workers (
+      id TEXT PRIMARY KEY, worker_code TEXT NOT NULL UNIQUE, company_id TEXT NOT NULL REFERENCES tp_companies(id), name TEXT NOT NULL, phone TEXT, email TEXT, address TEXT,
+      designation TEXT, branch_id TEXT REFERENCES branches(id), site TEXT, joining_date TEXT, contract_end TEXT, photo_key TEXT, documents TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'active', created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS tp_workers_company ON tp_workers(company_id);
+    CREATE TABLE IF NOT EXISTS tp_status_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, entity_id TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL, reason TEXT, by_user TEXT, by_name TEXT, at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS tp_status_entity ON tp_status_history(entity, entity_id);
+    CREATE TABLE IF NOT EXISTS tp_attendance (
+      id TEXT PRIMARY KEY, worker_id TEXT NOT NULL REFERENCES tp_workers(id), company_id TEXT NOT NULL REFERENCES tp_companies(id), branch_id TEXT, site TEXT, date TEXT NOT NULL,
+      status TEXT NOT NULL, check_in TEXT, check_out TEXT, approval TEXT NOT NULL DEFAULT 'pending', remarks TEXT, entered_by TEXT, approved_by TEXT, approved_at TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (worker_id, date)
+    );
+    CREATE INDEX IF NOT EXISTS tp_att_date ON tp_attendance(date);
+    CREATE TABLE IF NOT EXISTS tp_attendance_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, attendance_id TEXT NOT NULL REFERENCES tp_attendance(id), action TEXT NOT NULL, previous TEXT, next TEXT, reason TEXT, by_user TEXT, by_name TEXT, at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tp_payments (
+      id TEXT PRIMARY KEY, payment_no TEXT NOT NULL UNIQUE, company_id TEXT NOT NULL REFERENCES tp_companies(id), worker_id TEXT REFERENCES tp_workers(id), period TEXT NOT NULL,
+      attendance_ref TEXT, amount REAL NOT NULL, deductions REAL NOT NULL DEFAULT 0, net_amount REAL NOT NULL, status TEXT NOT NULL DEFAULT 'draft', payment_date TEXT,
+      payment_method TEXT, payment_ref TEXT, failure_reason TEXT, history TEXT NOT NULL DEFAULT '[]', created_by TEXT, approved_by TEXT, approved_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS tp_pay_once ON tp_payments(company_id, COALESCE(worker_id, ''), period) WHERE status NOT IN ('cancelled', 'failed');
+  `, down: `
+    DROP TABLE IF EXISTS tp_payments; DROP TABLE IF EXISTS tp_attendance_history; DROP TABLE IF EXISTS tp_attendance; DROP TABLE IF EXISTS tp_status_history;
+    DROP TABLE IF EXISTS tp_workers; DROP TABLE IF EXISTS tp_companies;
+    DELETE FROM schema_migrations WHERE version = 8;
+  ` },
+  { version: 9, name: 'GPS tracking sessions (consent, gate-pass / site-visit authorisation), session-linked pings, site geofences', up: `
+    CREATE TABLE IF NOT EXISTS gps_sessions (
+      id TEXT PRIMARY KEY, employee_id TEXT NOT NULL REFERENCES employees(id), source TEXT NOT NULL, source_id TEXT, status TEXT NOT NULL DEFAULT 'active', consent_at TEXT NOT NULL,
+      device TEXT, started_at TEXT NOT NULL, stopped_at TEXT, stop_reason TEXT, stopped_by TEXT, created_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS gps_sessions_emp ON gps_sessions(employee_id, started_at);
+    ALTER TABLE gps_pings ADD COLUMN session_id TEXT;
+    CREATE INDEX IF NOT EXISTS gps_pings_session ON gps_pings(session_id, id);
+    CREATE TABLE IF NOT EXISTS geofences (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, branch_id TEXT REFERENCES branches(id), site TEXT, lat REAL NOT NULL, lng REAL NOT NULL, radius_m INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS geofence_state (session_id TEXT NOT NULL, geofence_id TEXT NOT NULL, inside INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session_id, geofence_id));
+  `, down: `
+    DROP TABLE IF EXISTS geofence_state; DROP TABLE IF EXISTS geofences; DROP INDEX IF EXISTS gps_pings_session; ALTER TABLE gps_pings DROP COLUMN session_id; DROP TABLE IF EXISTS gps_sessions;
+    DELETE FROM schema_migrations WHERE version = 9;
+  ` },
+  { version: 10, name: 'onboarding: 4-step registration drafts (idempotent employee creation); document versions kept instead of deleted on re-upload', up: `
+    ALTER TABLE documents ADD COLUMN archived_at TEXT;
+    ALTER TABLE documents ADD COLUMN archived_reason TEXT;
+    CREATE TABLE IF NOT EXISTS onboarding_registrations (
+      id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'draft', step INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL DEFAULT '{}', candidate_id TEXT,
+      employee_id TEXT UNIQUE REFERENCES employees(id), created_by TEXT NOT NULL, created_by_name TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submitted_at TEXT, submitted_by TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS onb_reg_candidate ON onboarding_registrations(candidate_id) WHERE candidate_id IS NOT NULL AND status != 'discarded';
+  `, down: `
+    DROP TABLE IF EXISTS onboarding_registrations; ALTER TABLE documents DROP COLUMN archived_reason; ALTER TABLE documents DROP COLUMN archived_at;
+    DELETE FROM schema_migrations WHERE version = 10;
+  ` },
+  { version: 11, name: 'electrical tools lab: custody / handover history and physical lab audits', up: `
+    CREATE TABLE IF NOT EXISTS tool_custody (
+      id TEXT PRIMARY KEY, tool_id TEXT NOT NULL, employee_id TEXT NOT NULL REFERENCES employees(id), site TEXT, issued_at TEXT NOT NULL, expected_return TEXT, issued_by TEXT,
+      acknowledged_at TEXT, ack_name TEXT, returned_at TEXT, return_condition TEXT, received_by TEXT, transferred_to TEXT, status TEXT NOT NULL DEFAULT 'active', remarks TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS tool_custody_active ON tool_custody(tool_id) WHERE status = 'active';
+    CREATE TABLE IF NOT EXISTS tool_audits (
+      id TEXT PRIMARY KEY, audit_date TEXT NOT NULL, branch_id TEXT, audited_by TEXT, audited_by_name TEXT, items TEXT NOT NULL, summary TEXT NOT NULL, remarks TEXT, created_at TEXT NOT NULL
+    );
+  `, down: `
+    DROP TABLE IF EXISTS tool_audits; DROP TABLE IF EXISTS tool_custody;
+    DELETE FROM schema_migrations WHERE version = 11;
+  ` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 function runMigrations(): void {

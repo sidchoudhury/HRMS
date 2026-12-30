@@ -6,12 +6,13 @@ import { fmtDate, fmtDateTime } from '../lib/format.ts';
 import { Avatar, Badge, Bar, Button, Card, CardHeader, Empty, ErrorBox, Field, Info, Modal, PageHeader, PrintButton, Printable, Spinner, Table, Tabs } from '../components/ui.tsx';
 import { BankNameInput, onIfscChange } from '../components/BankField.tsx';
 
-function useLifecycle(kind: 'onboarding' | 'provisioning') {
+function useLifecycle(kind: 'onboarding' | 'provisioning', ext?: { sel: string | null; setSel: (id: string | null) => void }) {
   const { user, can } = useAuth();
   const list = useApi<any[]>('/lifecycle');
   // employees (and anyone opening their own record) go straight to their own lifecycle
   const selfOnly = user!.role === 'employee' || !can(kind, kind === 'onboarding' ? 'edit' : 'approve') && !can(kind, 'approve') && user!.role !== 'manager';
-  const [sel, setSel] = useState<string | null>(null);
+  const [own, setOwn] = useState<string | null>(null);
+  const sel = ext ? ext.sel : own, setSel = ext ? ext.setSel : setOwn;
   const id = sel ?? (selfOnly ? user!.employee_id : null);
   const detail = useApi<any>(id ? `/lifecycle/${id}` : null);
   return { list, sel, setSel, id, detail, selfOnly };
@@ -113,11 +114,13 @@ function JoiningForm({ d, id, editable, onSaved }: { d: any; id: string; editabl
   );
 }
 
-export function Onboarding() {
+/** The onboarding file (joining form, document vault, policies, BGV, first-day plan, induction/checklist ticks). Used as
+ *  tab 02 of Employee Onboarding (embedded, selection owned by the hub) and as the joiner's own view. */
+export function OnboardingClassic({ embedded, sel: extSel, setSel: extSetSel, onChanged }: { embedded?: boolean; sel?: string | null; setSel?: (id: string | null) => void; onChanged?: () => void } = {}) {
   const { can } = useAuth();
   const { employees, company } = useApp();
   const { toast, fail } = useToast();
-  const { list, setSel, id, detail, selfOnly } = useLifecycle('onboarding');
+  const { list, setSel, id, detail, selfOnly } = useLifecycle('onboarding', embedded && extSetSel ? { sel: extSel ?? null, setSel: extSetSel } : undefined);
   const d = detail.data;
   const [tab, setTab] = useState<OTab>('overview');
   const [up, setUp] = useState<{ type: string; doc_number: string; ifsc: string; bank_name: string; file: File | null } | null>(null);
@@ -133,7 +136,7 @@ export function Onboarding() {
   const canVerify = can('onboarding', 'approve') && d && !d.is_self;
   const canUpload = can('onboarding', 'create') && d && (d.is_self || can('onboarding', 'edit'));
   const formEditable = !!d && !done && !d.restricted && (d.is_self || !!canEdit);
-  const call = async (fn: () => Promise<any>, ok: string) => { setBusy(true); try { detail.setData(await fn()); toast(ok); list.reload(); return true; } catch (e) { fail(e); return false; } finally { setBusy(false); } };
+  const call = async (fn: () => Promise<any>, ok: string) => { setBusy(true); try { detail.setData(await fn()); toast(ok); list.reload(); onChanged?.(); return true; } catch (e) { fail(e); return false; } finally { setBusy(false); } };
 
   const upload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,7 +151,7 @@ export function Onboarding() {
     const open = (list.data ?? []).filter((r) => r.onboarding_status !== 'completed');
     return (
       <>
-        <PageHeader title="Onboarding" icon={UserPlus} subtitle="Joining form, document vault with mandatory KYC, policy acknowledgements, background verification, induction and the final HR sign-off." />
+        {!embedded && <PageHeader title="Onboarding" icon={UserPlus} subtitle="Joining form, document vault with mandatory KYC, policy acknowledgements, background verification, induction and the final HR sign-off." />}
         <div className="mb-4 grid gap-3 sm:grid-cols-4">
           {[['In progress', open.length, 'text-sky-600'], ['Overdue', open.filter((r) => r.overdue).length, 'text-rose-600'], ['Joining form pending', open.filter((r) => !r.form_submitted).length, 'text-amber-600'], ['Completed', (list.data ?? []).length - open.length, 'text-emerald-600']].map(([l, v, c]) => (
             <Card key={String(l)} className="p-4"><p className="muted text-xs font-semibold">{l}</p><p className={`text-2xl font-extrabold ${c}`}>{v}</p></Card>))}
@@ -200,11 +203,13 @@ export function Onboarding() {
 
   return (
     <>
-      <PageHeader title="Onboarding" icon={UserPlus} subtitle={d ? `${d.employee.name} · ${d.employee.code} · joined ${fmtDate(d.employee.doj)}` : 'Loading…'}
-        actions={<>{!selfOnly && <Button variant="secondary" onClick={() => setSel(null)}>← All employees</Button>}
+      {(() => { const actions = <>{!selfOnly && <Button variant="secondary" onClick={() => setSel(null)}>← All employees</Button>}
           {d && <Button variant="secondary" icon={Printer} onClick={() => setReport(true)}>Joining report</Button>}
           {canEdit && !done && d.pending.length > 0 && <Button variant="secondary" icon={BellRing} loading={busy} onClick={() => call(() => api.post(`/lifecycle/${id}/remind`), 'Reminder sent to the employee.')}>Send reminder</Button>}
-          {canVerify && !done && <Button icon={BadgeCheck} loading={busy} onClick={() => call(() => api.post(`/lifecycle/${id}/complete-onboarding`), 'Onboarding completed and signed off.')}>Complete onboarding</Button>}</>} />
+          {canVerify && !done && <Button icon={BadgeCheck} loading={busy} onClick={() => call(() => api.post(`/lifecycle/${id}/complete-onboarding`), 'Final review approved: onboarding completed and employee activated.')} title="Runs every final review check (documents per the current rules, induction, checklist, assets, policies, BGV)">Complete onboarding</Button>}</>;
+        const sub = d ? `${d.employee.name} · ${d.employee.code} · joined ${fmtDate(d.employee.doj)}` : 'Loading…';
+        return embedded ? <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold">Onboarding file · <span className="muted font-semibold">{sub}</span></p><div className="flex flex-wrap gap-2">{actions}</div></div>
+          : <PageHeader title="Onboarding" icon={UserPlus} subtitle={sub} actions={actions} />; })()}
       {detail.loading && !d ? <Spinner /> : detail.error ? <ErrorBox message={detail.error} /> : d && (
         <div className="space-y-4">
           <Card className="p-5">
@@ -345,108 +350,6 @@ export function Onboarding() {
             </div>
           </Printable>
         )}
-      </Modal>
-    </>
-  );
-}
-
-export function Provisioning() {
-  const { can, user } = useAuth();
-  const { toast, fail } = useToast();
-  const { list, setSel, id, detail, selfOnly } = useLifecycle('provisioning');
-  const d = detail.data;
-  const [busy, setBusy] = useState(false);
-  const [ack, setAck] = useState<{ name: string; agree: boolean } | null>(null);
-  const [prob, setProb] = useState<{ action: 'confirm' | 'extend'; extend_to: string; remarks: string } | null>(null);
-  const [refs, setRefs] = useState<Record<string, string>>({});
-  const canEdit = can('provisioning', 'edit') && d && !d.is_self;
-  const canProb = can('provisioning', 'approve') && d && !d.is_self && d.probation_status !== 'confirmed';
-  const call = async (fn: () => Promise<any>, ok: string) => { setBusy(true); try { detail.setData(await fn()); toast(ok); list.reload(); return true; } catch (e) { fail(e); return false; } finally { setBusy(false); } };
-
-  if (!id) return (
-    <>
-      <PageHeader title="Provisioning / Probation Tracking" icon={PackageCheck} subtitle="IT & asset provisioning checklist, employee acknowledgement, and probation confirmation or extension." />
-      <Card className="overflow-hidden">
-        <CardHeader title="Provisioning & probation tracker" />
-        {list.loading && !list.data ? <Spinner /> : list.error ? <ErrorBox message={list.error} /> : !list.data?.length ? <Empty title="No employees in scope" /> : (
-          <Table head={['Employee', 'Branch', 'Provisioned', 'Acknowledged', 'Probation ends', 'Probation', '']}>
-            {[...list.data].sort((a, b) => Number(a.probation_status === 'confirmed') - Number(b.probation_status === 'confirmed')).map((r) => (
-              <tr key={r.employee.id} onClick={() => setSel(r.employee.id)} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                <td className="td"><div className="flex items-center gap-3"><Avatar name={r.employee.name} empId={r.employee.id} size="sm" /><div><p className="font-bold text-slate-900 dark:text-white">{r.employee.name}</p><p className="muted text-xs">{r.employee.code} · {r.employee.designation}</p></div></div></td>
-                <td className="td">{r.employee.branch_name}</td>
-                <td className="td w-36"><div className="mb-1 text-xs font-semibold">{r.provisioned}/{r.provisioning_total} issued</div><Bar value={r.provisioned} max={r.provisioning_total} /></td>
-                <td className="td">{r.acknowledged_at ? <Badge status="acknowledged" /> : <Badge status="pending" />}</td>
-                <td className="td whitespace-nowrap">{r.probation_status === 'confirmed' ? '—' : fmtDate(r.probation_end)}</td>
-                <td className="td"><Badge status={r.probation_status} /></td><td className="td"><Button size="sm" variant="ghost" icon={Eye}>Open</Button></td>
-              </tr>
-            ))}
-          </Table>
-        )}
-      </Card>
-    </>
-  );
-
-  return (
-    <>
-      <PageHeader title="Provisioning / Probation Tracking" icon={PackageCheck} subtitle={d ? `${d.employee.name} · ${d.employee.code}` : 'Loading…'} actions={!selfOnly && <Button variant="secondary" onClick={() => setSel(null)}>← All employees</Button>} />
-      {detail.loading && !d ? <Spinner /> : detail.error ? <ErrorBox message={detail.error} /> : d && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-          <Card className="overflow-hidden">
-            <CardHeader icon={PackageCheck} title="IT & asset provisioning checklist" subtitle="Any change after acknowledgement asks the employee to acknowledge again" />
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {d.provisioning.map((p: any) => (
-                <li key={p.key} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                  <div className="min-w-0 flex-1"><p className="text-sm font-semibold">{p.label}</p><p className="muted text-xs">{p.ref ? `Ref: ${p.ref}` : 'No reference'}{p.by ? ` · ${p.by}, ${fmtDate(p.at)}` : ''}</p></div>
-                  <Badge status={p.status} />
-                  {canEdit && (
-                    <div className="flex items-center gap-1.5">
-                      <input aria-label="Reference" className="input !w-32 !py-1.5 text-xs" placeholder="Asset tag / ID" value={refs[p.key] ?? p.ref ?? ''} onChange={(e) => setRefs({ ...refs, [p.key]: e.target.value })} />
-                      <select aria-label="Status" className="input !w-auto !py-1.5 text-xs" disabled={busy} value={p.status} onChange={(e) => call(() => api.patch(`/lifecycle/${id}/provisioning`, { key: p.key, status: e.target.value, ref: refs[p.key] ?? p.ref }), 'Provisioning updated.')}>
-                        <option value="pending">Pending</option><option value="issued">Issued</option><option value="not_required">Not required</option>
-                      </select>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Card>
-          <div className="space-y-4">
-            <Card><CardHeader icon={PenLine} title="Employee acknowledgement" />
-              <div className="space-y-3 p-5 text-sm">
-                {d.acknowledged_at ? <div className="rounded-xl bg-emerald-50 p-3 dark:bg-emerald-500/10"><p className="font-bold text-emerald-800 dark:text-emerald-300">Acknowledged</p><p className="muted text-xs">Signed as “{d.ack_name}” on {fmtDateTime(d.acknowledged_at)}</p></div>
-                  : <p className="muted">Not yet acknowledged by the employee.</p>}
-                {d.is_self && !d.acknowledged_at && <Button icon={PenLine} onClick={() => setAck({ name: '', agree: false })}>Acknowledge receipt</Button>}
-                {!d.is_self && !d.acknowledged_at && <p className="muted text-xs">Only {d.employee.name} can acknowledge, from their own login.</p>}
-              </div>
-            </Card>
-            <Card><CardHeader icon={Hourglass} title="Probation" />
-              <div className="space-y-3 p-5">
-                <div className="grid grid-cols-2 gap-3"><Info label="Status" value={<Badge status={d.probation_status} />} /><Info label={d.probation_status === 'confirmed' ? 'Confirmed by' : 'Probation ends'} value={d.probation_status === 'confirmed' ? d.probation_by ?? 'HR' : fmtDate(d.probation_end)} /></div>
-                {d.probation_remarks && <p className="muted text-xs italic">“{d.probation_remarks}”</p>}
-                {canProb && <div className="flex flex-wrap gap-2">
-                  {user!.role !== 'manager' && <Button icon={BadgeCheck} onClick={() => setProb({ action: 'confirm', extend_to: '', remarks: '' })}>Confirm employment</Button>}
-                  <Button variant="secondary" onClick={() => setProb({ action: 'extend', extend_to: '', remarks: '' })}>Extend probation</Button></div>}
-                {d.is_self && d.probation_status !== 'confirmed' && <p className="muted text-xs">Your probation is reviewed by HR.</p>}
-              </div>
-            </Card>
-          </div>
-        </div>
-      )}
-      <Modal open={!!ack} onClose={() => setAck(null)} size="sm" title="Acknowledge provisioned items" footer={<><Button variant="secondary" onClick={() => setAck(null)}>Cancel</Button><Button loading={busy} onClick={async () => { if (await call(() => api.post(`/lifecycle/${id}/acknowledge`, ack), 'Acknowledgement recorded.')) setAck(null); }}>Sign & acknowledge</Button></>}>
-        {ack && d && (
-          <div className="space-y-3 text-sm">
-            <p>I confirm that I have received the following from ZKC INDIA in working condition and will return them on request or on separation:</p>
-            <ul className="list-disc space-y-0.5 pl-5">{d.provisioning.filter((p: any) => p.status === 'issued').map((p: any) => <li key={p.key}>{p.label}{p.ref ? ` (${p.ref})` : ''}</li>)}</ul>
-            <label className="flex items-start gap-2 font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-emerald-600" checked={ack.agree} onChange={(e) => setAck({ ...ack, agree: e.target.checked })} />I agree to the company asset usage and return policy.</label>
-            <Field label={`Type your full name to sign (${d.employee.name})`} required><input className="input" value={ack.name} onChange={(e) => setAck({ ...ack, name: e.target.value })} /></Field>
-          </div>
-        )}
-      </Modal>
-      <Modal open={!!prob} onClose={() => setProb(null)} size="sm" title={prob?.action === 'confirm' ? 'Confirm employment' : 'Extend probation'} footer={<><Button variant="secondary" onClick={() => setProb(null)}>Cancel</Button><Button loading={busy} onClick={async () => { if (await call(() => api.post(`/lifecycle/${id}/probation`, prob), prob!.action === 'confirm' ? 'Probation confirmed.' : 'Probation extended.')) setProb(null); }}>Submit</Button></>}>
-        {prob && <div className="space-y-3">
-          {prob.action === 'extend' && <Field label="New probation end date" required><input type="date" className="input" min={d?.probation_end} value={prob.extend_to} onChange={(e) => setProb({ ...prob, extend_to: e.target.value })} /></Field>}
-          <Field label="Remarks" required={prob.action === 'extend'}><textarea className="input" rows={3} value={prob.remarks} onChange={(e) => setProb({ ...prob, remarks: e.target.value })} /></Field>
-        </div>}
       </Modal>
     </>
   );

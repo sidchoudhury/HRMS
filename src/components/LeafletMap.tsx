@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 
-export interface MapMarker { lat: number; lng: number; label: string; color?: string; text?: string; popup?: string }
+export interface MapMarker { lat: number; lng: number; label: string; color?: string; text?: string; popup?: string; onClick?: () => void }
 export interface MapCircle { lat: number; lng: number; radius: number; color?: string; label?: string }
 export interface MapLine { points: [number, number][]; color?: string; dashed?: boolean }
 interface Props { markers?: MapMarker[]; circles?: MapCircle[]; lines?: MapLine[]; height?: number | string; center?: [number, number]; zoom?: number; onPick?: (lat: number, lng: number) => void; fitKey?: unknown }
@@ -40,6 +40,7 @@ export function LeafletMap({ markers = [], circles = [], lines = [], height = 38
     for (const mk of markers) {
       const m = L.marker([mk.lat, mk.lng], { icon: pin(mk.color ?? '#059669', mk.text ?? '•'), title: mk.label }).addTo(g);
       m.bindPopup(`<b>${esc(mk.label)}</b>${mk.popup ? '<br/>' + esc(mk.popup) : ''}`);
+      if (mk.onClick) m.on('click', mk.onClick);
       pts.push([mk.lat, mk.lng]);
     }
     if (pts.length === 1) map.current.setView(pts[0], 15);
