@@ -103,7 +103,7 @@ Branch `claude/part2-workforce-gps-onboarding-tools`.
 - **Backup first:** `zkc_hrms_2026-12-30T03-49-53_premigrate8.sqlite` (Settings → Backups).
 - **Log lines:** `[migrate] Applied 8 …`, `Applied 9 …`, `Applied 10 …`, `Applied 11 …`.
 - **Checks afterwards:** no error or fatal log entries besides the existing Postgres SSL-mode notice; production (still on `main` code) answers `/api/health` 200; old code ignores the new tables and the new nullable columns.
-- **Not merged to `main` and not deployed to production.**
+- **Merged to `main` (sidchoudhury/HRMS#10) and deployed to production on 30 Dec 2026** (`dpl_GUeMkHWXouhdYewvpJf4A65KN8aE`); no further migration ran.
 
 All four are additive. No table is dropped, no column is removed, no row is rewritten. Each runs after an automatic `premigrateN` backup and has a `down` script.
 
