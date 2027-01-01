@@ -604,7 +604,7 @@ api.post('/lifecycle/:id/remind', h((req, res) => {
 
 // ───────── Attendance ─────────
 const selfEmp = (u: SessionUser): Row => { const e = empRow(u.employee_id); if (!e) bad('Your login is not linked to an employee record.'); return e!; };
-function todayState(e: Row) {
+export function todayState(e: Row) {
   // “today” is the current shift: after midnight a night-shift worker still sees (and closes) the shift that began yesterday
   const { shift_date: date, attendance } = currentAttendance(e);
   const shift = shiftFor(e), w = shiftWindow(e, date);
@@ -648,25 +648,7 @@ api.get('/attendance/board', h((req, res) => {
     FROM employees e JOIN branches b ON b.id = e.branch_id LEFT JOIN attendance a ON a.id = COALESCE((SELECT o.id FROM attendance o WHERE o.employee_id = e.id AND o.punch_out IS NULL AND o.status != 'missing_punch' AND o.date >= ? ORDER BY o.punch_in DESC LIMIT 1), (SELECT t.id FROM attendance t WHERE t.employee_id = e.id AND t.date = ?)) WHERE ${sc.sql} AND e.status != 'exited' ORDER BY e.name`, addDays(date, -1), date, ...sc.params)
     .map((r) => ({ ...r, state: r.punch_in ? r.status : onLeave.has(r.id) ? 'on_leave' : 'not_in' })));
 }));
-function kioskEmployee(u: SessionUser, code: unknown): Row {
-  need(u, 'kiosk', 'create');
-  const e = get('SELECT * FROM employees WHERE upper(code) = ?', str(code, 20).toUpperCase());
-  if (!e || e.status === 'exited' || !canSeeEmployee(u, e.id)) notFound('No active employee with this Employee ID.');
-  if (!inEmpScope(u, e) && !frontDeskCovers(u, e!.branch_id)) forbid('This employee belongs to another branch.');
-  return e!;
-}
-api.get('/attendance/kiosk/lookup', h((req, res) => {
-  const e = kioskEmployee(req.user, req.query.code);
-  const b = get('SELECT name FROM branches WHERE id = ?', e.branch_id);
-  res.json({ employee: { id: e.id, code: e.code, name: e.name, designation: e.designation, branch_name: b?.name, photo_id: e.photo_id }, ...todayState(e) });
-}));
-api.post('/attendance/kiosk', h(async (req, res) => {
-  const e = kioskEmployee(req.user, req.body?.code);
-  const row = await punchWithPhoto(req.user, e, req.body?.action === 'out' ? 'out' : 'in', { photo: req.body?.photo, photo_exception: req.body?.photo_exception }, 'kiosk');
-  if (req.body?.action === 'out') run("UPDATE attendance SET note = COALESCE(note, '') || ' Kiosk punch-out' WHERE id = ?", row.id);
-  audit(req.user, req.body?.action === 'out' ? 'KIOSK_PUNCH_OUT' : 'KIOSK_PUNCH_IN', 'attendance', row.id, { employee: e.code, date: row.date, status: row.status }, { branch: e.branch_id, ip: req.ip });
-  res.json({ employee: { id: e.id, code: e.code, name: e.name, designation: e.designation }, ...todayState(e) });
-}));
+// Front Desk attendance kiosk (/attendance/kiosk*): see frontDesk/kiosk.ts
 
 api.get('/leave-balances', h((req, res) => {
   need(req.user, 'leave', 'view');

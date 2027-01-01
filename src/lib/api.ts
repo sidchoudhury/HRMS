@@ -37,21 +37,21 @@ export function refreshSession(): Promise<any> {
   return refreshing;
 }
 
-async function raw(method: string, path: string, body?: unknown): Promise<Response> {
+async function raw(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<Response> {
   return fetch(BASE + path, {
     method,
     credentials: 'same-origin',
-    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), 'X-ZKC-CSRF': '1' },
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), 'X-ZKC-CSRF': '1', ...(extra ?? {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 }
-async function request(method: string, path: string, body?: unknown): Promise<Response> {
+async function request(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<Response> {
   const badDates = body === undefined ? [] : impossibleDates(body);
   if (badDates.length) throw new ApiError(`That date does not exist on the calendar (${badDates.join(', ')}). Please pick a real date.`, 400);
-  let res = await raw(method, path, body);
+  let res = await raw(method, path, body, extra);
   if (res.status === 401 && !path.startsWith('/auth/')) {
     const s = await refreshSession();
-    if (s) res = await raw(method, path, body);
+    if (s) res = await raw(method, path, body, extra);
     else { onExpire(); throw new ApiError('Session expired. Please sign in again.', 401); }
   }
   if (!res.ok) {
@@ -70,8 +70,8 @@ function withParams(path: string, params?: Record<string, unknown>): string {
 }
 
 export const api = {
-  get: async <T = any>(path: string, params?: Record<string, unknown>): Promise<T> => (await request('GET', withParams(path, params))).json(),
-  post: async <T = any>(path: string, body: unknown = {}): Promise<T> => (await request('POST', path, body)).json(),
+  get: async <T = any>(path: string, params?: Record<string, unknown>, headers?: Record<string, string>): Promise<T> => (await request('GET', withParams(path, params), undefined, headers)).json(),
+  post: async <T = any>(path: string, body: unknown = {}, headers?: Record<string, string>): Promise<T> => (await request('POST', path, body, headers)).json(),
   patch: async <T = any>(path: string, body: unknown = {}): Promise<T> => (await request('PATCH', path, body)).json(),
   put: async <T = any>(path: string, body: unknown = {}): Promise<T> => (await request('PUT', path, body)).json(),
   del: async <T = any>(path: string): Promise<T> => (await request('DELETE', path)).json(),
