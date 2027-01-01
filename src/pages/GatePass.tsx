@@ -9,6 +9,7 @@ import { ResourceView } from '../components/ResourceView.tsx';
 import type { Rec } from '../components/ResourceView.tsx';
 import { LeafletMap, haversineKm } from '../components/LeafletMap.tsx';
 import type { MapMarker } from '../components/LeafletMap.tsx';
+import { MOVEMENT_CATEGORIES } from '../../shared/frontDesk.ts';
 
 const STEPS = ['pending', 'approved', 'out', 'returned', 'verified'];
 const STEP_LABEL: Record<string, string> = { pending: 'Requested', approved: 'Approved', out: 'Out', returned: 'Returned', verified: 'Return verified' };
@@ -64,7 +65,7 @@ export default function GatePass() {
   const [key, setKey] = useState(0);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const blank = { visit_type: 'Customer Visit', destination: '', address: '', dest_lat: null as number | null, dest_lng: null as number | null, date: today, expected_out: '', expected_return: '', purpose: '' };
+  const blank = { visit_type: 'Customer Visit', destination: '', address: '', dest_lat: null as number | null, dest_lng: null as number | null, date: today, expected_out: '', expected_return: '', purpose: '', movement_category: 'Official duty' };
   const [f, setF] = useState(blank);
   const origin = branches.find((b) => b.id === user?.branch_id);
   const mine = useApi<Rec[]>('/gate-passes', { mine: 1 }, [key]);
@@ -100,6 +101,7 @@ export default function GatePass() {
             <Field label="Destination address" className="sm:col-span-2"><input className="input" value={f.address ?? ''} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
             <Field label="Date" required><input type="date" className="input" required min={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
             <div className="grid grid-cols-2 gap-2"><Field label="Out" required><input type="time" className="input" required value={f.expected_out} onChange={(e) => setF({ ...f, expected_out: e.target.value })} /></Field><Field label="Return" required><input type="time" className="input" required value={f.expected_return} onChange={(e) => setF({ ...f, expected_return: e.target.value })} /></Field></div>
+            <Field label="Movement category" className="sm:col-span-2"><select className="input" value={f.movement_category} onChange={(e) => setF({ ...f, movement_category: e.target.value })}>{MOVEMENT_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
             <Field label="Purpose of visit" required className="sm:col-span-2"><textarea className="input" rows={3} required value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })} /></Field>
           </div>
           <div>
