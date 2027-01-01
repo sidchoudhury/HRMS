@@ -14,7 +14,7 @@ import { announceRolesChanged, useRolesSync } from '../lib/roleSync.ts';
 import { RoleEditor } from './Permissions.tsx';
 
 type Tab = 'staff' | 'roles' | 'sessions';
-interface Access { branch_ids: string[] | null; front_desk: boolean; front_desk_branches: string[] }
+interface Access { branch_ids: string[] | null; front_desk: boolean; front_desk_branches: string[]; front_desk_mode?: 'reception' | 'security' }
 interface StaffRow {
   employee_id: string; code: string; name: string; designation: string | null; employee_status: string; employee_email: string | null; branch_id: string; branch_name: string;
   user_id: string | null; login_id: string | null; profile: string | null; profile_label: string | null; account_status: string | null; must_change: boolean; is_demo: boolean;
@@ -141,7 +141,7 @@ function Manage({ row, onClose, onChanged, onSecret }: { row: StaffRow; onClose:
   const key = JSON.stringify(p);
   const stale = !preview || previewKey !== key;
   const run = async (name: string, fn: () => Promise<void>) => { setBusy(name); try { await fn(); } catch (e) { fail(e); } finally { setBusy(null); } };
-  const body = () => ({ custom_roles: p.custom_roles, branch_ids: p.branch_ids, front_desk: p.front_desk, front_desk_branches: p.front_desk ? p.front_desk_branches : [] });
+  const body = () => ({ custom_roles: p.custom_roles, branch_ids: p.branch_ids, front_desk: p.front_desk, front_desk_branches: p.front_desk ? p.front_desk_branches : [], front_desk_mode: p.front_desk_mode ?? 'reception' });
   const doPreview = () => run('preview', async () => { setPreview(await api.post(`/admin/users/${row.user_id}/access/preview`, body())); setPreviewKey(key); });
   const save = () => run('save', async () => { await api.put(`/admin/users/${row.user_id}/access`, body()); toast('Access saved. It applies from the user\'s next action.'); onChanged(); announceRolesChanged(); onClose(); });
   const setStatusTo = (active: boolean) => run('status', async () => {
@@ -170,7 +170,7 @@ function Manage({ row, onClose, onChanged, onSecret }: { row: StaffRow; onClose:
 
         <section className="rounded-xl border border-slate-100 p-4 dark:border-slate-800">
           <h3 className="mb-1 font-bold">Access</h3>
-          <p className="muted mb-3 text-xs">The {row.profile_label} profile stays as it is. Custom roles can only narrow it. Front Desk is an explicit opt-in that adds Front Desk Kiosk view and create for the chosen branches, and nothing else.</p>
+          <p className="muted mb-3 text-xs">The {row.profile_label} profile stays as it is. Custom roles can only narrow it. Front Desk is an explicit opt-in for the chosen branches only: Reception adds the attendance kiosk and front desk operations; Security adds pass verification and entry / exit recording. Neither adds payroll, salary, bank, documents or confidential recruitment access.</p>
           <div className="grid gap-4 md:grid-cols-3">
             <Field label="Custom roles">
               <div className="space-y-1">{assignable.length ? assignable.map((r) => (
@@ -186,8 +186,9 @@ function Manage({ row, onClose, onChanged, onSecret }: { row: StaffRow; onClose:
                 </div>
               ) : <p className="muted text-xs">Managers and employees are always limited to their own branch ({row.branch_name}).</p>}
             </Field>
-            <Field label="Front Desk (kiosk)">
+            <Field label="Front Desk">
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Front Desk operator" className="size-4 accent-emerald-600" checked={p.front_desk} onChange={() => setP({ ...p, front_desk: !p.front_desk, front_desk_branches: p.front_desk_branches.length ? p.front_desk_branches : [row.branch_id] })} />Front Desk operator</label>
+              {p.front_desk && <div className="mt-1 ml-6 flex gap-3 text-xs">{(['reception', 'security'] as const).map((m) => <label key={m} className="flex items-center gap-1.5"><input type="radio" name="fdmode" aria-label={`Front Desk mode ${m}`} checked={(p.front_desk_mode ?? 'reception') === m} onChange={() => setP({ ...p, front_desk_mode: m })} />{m === 'reception' ? 'Reception' : 'Security'}</label>)}</div>}
               {p.front_desk && <div className="mt-1 ml-6 space-y-1">{branches.map((b) => <label key={b.id} className="flex items-center gap-2 text-xs"><input type="checkbox" aria-label={`Front Desk branch ${b.name}`} checked={p.front_desk_branches.includes(b.id)} onChange={() => setP({ ...p, front_desk_branches: toggleIn(p.front_desk_branches, b.id) })} />{b.name}</label>)}</div>}
             </Field>
           </div>

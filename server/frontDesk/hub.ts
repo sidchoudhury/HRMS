@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { all, get, now } from '../db.ts';
 import type { Row } from '../db.ts';
 import { bad, forbid, notFound, audit, str, ist, isDate, addDays } from '../util.ts';
-import { fdRouter, h, fdScope, needFd, fdSettings, saveFdSettings, summaries, reports, runSweeps, validNumberFormat, fdBranchAllowed, branchRow } from './core.ts';
+import { fdRouter, h, fdScope, needFd, fdSettings, saveFdSettings, summaries, reports, runSweeps, validNumberFormat, fdBranchAllowed, fdBranchSql, branchRow, registerReport } from './core.ts';
 import type { SummaryCtx, ReportQuery } from './core.ts';
 import { DEFAULT_FD_SETTINGS, FD_SUBMODULES, FORBIDDEN_CATEGORY, MOVEMENT_CATEGORIES, PACKAGE_CONDITIONS } from '../../shared/frontDesk.ts';
 import type { FdSettings } from '../../shared/frontDesk.ts';
@@ -213,3 +213,43 @@ fdRouter.get('/front-desk/reports/:key', h((req, res) => {
   const page = Math.max(1, Math.round(Number(req.query.page) || 1)), size = Math.min(200, Math.max(10, Math.round(Number(req.query.page_size) || 50)));
   res.json({ key: def!.key, title: def!.title, subtitle: sub, columns: rep.columns, rows: rows.slice((page - 1) * size, page * size), total: rows.length, page, page_size: size, note: rep.note ?? null });
 }));
+
+// ───────── cross-module reports (read every register directly, same scope rules) ─────────
+const dayRange = (q: ReportQuery) => { const out: string[] = []; for (let d = q.from; d <= q.to && out.length < 400; d = addDays(d, 1)) out.push(d); return out; };
+/** IST calendar date of a stored UTC timestamp, as SQL */
+const istDay = (col: string) => `date(${col}, '+330 minutes')`;
+registerReport({
+  key: 'daily-summary', title: 'Daily Front Desk Summary', group: 'Front Desk', sub: 'all',
+  build: (_u, s, q) => {
+    const cnt = (table: string, col: string, extra = '') => {
+      const b = fdBranchSql(s, 'branch_id', q.branch);
+      return new Map(all(`SELECT ${istDay(col)} d, count(*) n FROM ${table} WHERE ${b.sql} AND ${istDay(col)} BETWEEN ? AND ? ${extra} GROUP BY d`, ...b.params, q.from, q.to).map((r) => [r.d, Number(r.n)]));
+    };
+    const visits = cnt('fd_visits', 'checked_in_at'), cin = cnt('fd_couriers_in', 'received_at'), cout = cnt('fd_couriers_out', 'dispatched_at');
+    const matIn = cnt('fd_materials', 'txn_at', "AND direction = 'in'"), matOut = cnt('fd_materials', 'txn_at', "AND direction = 'out'");
+    const intv = cnt('fd_interview_checkins', 'arrived_at');
+    const eb = fdBranchSql(s, 'e.branch_id', q.branch);
+    const kiosk = new Map(all(`SELECT a.date d, count(*) n FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE ${eb.sql} AND a.source = 'kiosk' AND a.date BETWEEN ? AND ? GROUP BY a.date`, ...eb.params, q.from, q.to).map((r) => [r.d, Number(r.n)]));
+    return { title: 'Daily Front Desk Summary', columns: ['Date', 'Kiosk punches', 'Visitors checked in', 'Inward couriers', 'Outward dispatched', 'Candidates arrived', 'Material inward', 'Material outward'],
+      rows: dayRange(q).map((d) => [d, kiosk.get(d) ?? 0, visits.get(d) ?? 0, cin.get(d) ?? 0, cout.get(d) ?? 0, intv.get(d) ?? 0, matIn.get(d) ?? 0, matOut.get(d) ?? 0]) };
+  },
+});
+registerReport({
+  key: 'receptionist-activity', title: 'Receptionist Activity', group: 'Front Desk', sub: 'all',
+  build: (_u, s, q) => {
+    const tally = new Map<string, number[]>();
+    const add = (name: string | null, i: number, n: number) => { const k = name || 'Unknown'; const r = tally.get(k) ?? [0, 0, 0, 0, 0]; r[i] += n; tally.set(k, r); };
+    const by = (table: string, who: string, col: string, i: number) => {
+      const b = fdBranchSql(s, 'branch_id', q.branch);
+      for (const r of all(`SELECT ${who} w, count(*) n FROM ${table} WHERE ${b.sql} AND ${istDay(col)} BETWEEN ? AND ? GROUP BY w`, ...b.params, q.from, q.to)) add(r.w, i, Number(r.n));
+    };
+    by('fd_visits', 'receptionist_name', 'created_at', 0);
+    by('fd_couriers_in', 'received_by_name', 'received_at', 1);
+    by('fd_couriers_out', 'dispatched_by', 'dispatched_at', 2);
+    by('fd_materials', 'receptionist_name', 'txn_at', 3);
+    const eb = fdBranchSql(s, 'branch_id', q.branch);
+    for (const r of all(`SELECT actor_name w, count(*) n FROM audit_logs WHERE action IN ('KIOSK_PUNCH_IN','KIOSK_PUNCH_OUT') AND ${eb.sql} AND ${istDay('at')} BETWEEN ? AND ? GROUP BY w`, ...eb.params, q.from, q.to)) add(r.w, 4, Number(r.n));
+    return { title: 'Receptionist Activity', columns: ['Operator', 'Visitors registered', 'Couriers received', 'Couriers dispatched', 'Material entries', 'Kiosk punches recorded', 'Total'],
+      rows: [...tally.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([n, r]) => [n, ...r, r.reduce((x, y) => x + y, 0)]) };
+  },
+});
