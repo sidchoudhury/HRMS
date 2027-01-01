@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Clock, LogIn, LogOut, MapPin, MonitorSmartphone, Search, Timer, CalendarX2, Delete } from 'lucide-react';
+import { Clock, LogIn, LogOut, MapPin, Timer, CalendarX2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApi, useApp, useAuth, useToast } from '../lib/ctx.tsx';
 import { fmtDate, fmtTime, hours, todayIST, monthEnd } from '../lib/format.ts';
@@ -158,74 +158,6 @@ export function Attendance() {
       )}
       {tab === 'selfies' && <SelfieReview />}
       {tab === 'corrections' && <ResourceView collection="attendance-corrections" createLabel="Request Correction" onChanged={() => setKey((k) => k + 1)} subtitle={can('attendance', 'approve') ? 'Approving a request rewrites that day’s punches. You cannot approve your own.' : 'Missed a punch? Request a correction for approval.'} />}
-    </>
-  );
-}
-
-export function Kiosk() {
-  const { toast, fail } = useToast();
-  const [code, setCode] = useState('');
-  const [found, setFound] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
-  const now = useClock();
-  const lookup = async (c = code) => {
-    if (!c.trim()) return;
-    setBusy(true);
-    try { setFound(await api.get('/attendance/kiosk/lookup', { code: c.trim(), branch: 'all' })); } catch (e) { setFound(null); fail(e); } finally { setBusy(false); }
-  };
-  const [cam, setCam] = useState<'in' | 'out' | null>(null);
-  const send = async (action: 'in' | 'out', extra: Record<string, unknown> = {}) => {
-    setBusy(true);
-    try {
-      const d = await api.post('/attendance/kiosk', { code: found.employee.code, action, ...extra });
-      toast(`${d.employee.name}: punched ${action} at ${fmtTime(action === 'in' ? d.attendance.punch_in : d.attendance.punch_out)}.`);
-      setFound(null); setCode(''); setCam(null);
-    } catch (e) { fail(e); } finally { setBusy(false); }
-  };
-  const kmode = (action: 'in' | 'out'): string => found?.photo_policy?.[`punch_${action}`] ?? 'disabled';
-  const punch = (action: 'in' | 'out') => (kmode(action) === 'disabled' ? send(action) : setCam(action));
-  const press = (k: string) => setCode((c) => (k === 'del' ? c.slice(0, -1) : (c || 'EMP') + k).slice(0, 8));
-  const a = found?.attendance;
-  return (
-    <>
-      <PageHeader title="Front Desk Kiosk" subtitle="Attended kiosk: the front desk verifies the person and records their punch by Employee ID." icon={MonitorSmartphone} />
-      <div className="mx-auto grid max-w-4xl gap-4 md:grid-cols-2">
-        <Card className="p-6">
-          <p className="text-center font-mono text-4xl font-extrabold tabular-nums text-slate-900 dark:text-white">{ist(now, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}</p>
-          <p className="muted mb-5 text-center text-sm">{ist(now, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-          <form onSubmit={(e) => { e.preventDefault(); lookup(); }} className="flex gap-2">
-            <input aria-label="Employee ID" className="input text-center !text-lg font-bold tracking-widest uppercase" placeholder="EMP001" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} autoFocus />
-            <Button type="submit" icon={Search} loading={busy}>Find</Button>
-          </form>
-          <div className="mt-4 grid grid-cols-3 gap-2">
-            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((k) => <button key={k} onClick={() => press(k)} className="rounded-xl border border-slate-200 py-3.5 text-xl font-bold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">{k}</button>)}
-            <button onClick={() => { setCode(''); setFound(null); }} className="rounded-xl border border-slate-200 py-3.5 text-sm font-bold text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:hover:bg-rose-500/10">Clear</button>
-            <button onClick={() => press('0')} className="rounded-xl border border-slate-200 py-3.5 text-xl font-bold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">0</button>
-            <button aria-label="Backspace" onClick={() => press('del')} className="flex items-center justify-center rounded-xl border border-slate-200 py-3.5 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Delete className="size-5" /></button>
-          </div>
-        </Card>
-        <Card className="flex flex-col items-center justify-center p-6 text-center">
-          {!found ? <Empty icon={MonitorSmartphone} title="Enter an Employee ID" hint="The employee's name and today's punches appear here for confirmation." /> : (
-            <>
-              <Avatar name={found.employee.name} photo={found.employee.photo_id} size="lg" />
-              <p className="mt-3 text-xl font-extrabold text-slate-900 dark:text-white">{found.employee.name}</p>
-              <p className="muted text-sm">{found.employee.code} · {found.employee.designation}</p>
-              <p className="muted text-xs">{found.employee.branch_name}</p>
-              <div className="my-5 grid w-full grid-cols-2 gap-3">
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60"><p className="muted text-[11px] font-semibold uppercase">In</p><p className="text-lg font-bold">{fmtTime(a?.punch_in)}</p></div>
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60"><p className="muted text-[11px] font-semibold uppercase">Out</p><p className="text-lg font-bold">{fmtTime(a?.punch_out)}</p></div>
-              </div>
-              {!a ? <Button size="lg" className="w-full" icon={LogIn} loading={busy} onClick={() => punch('in')}>Confirm Punch In</Button>
-                : !a.punch_out ? <Button size="lg" variant="danger" className="w-full" icon={LogOut} loading={busy} onClick={() => punch('out')}>Confirm Punch Out</Button>
-                : <Badge status="completed" label="Attendance complete for today" />}
-            </>
-          )}
-        </Card>
-      </div>
-      {cam && found && <CameraCapture open onClose={() => setCam(null)} purpose={cam === 'in' ? 'punch_in' : 'punch_out'} employeeId={found.employee.id} busy={busy}
-        title={`Selfie: ${found.employee.name}`} subtitle="Ask the employee to face the camera."
-        onCapture={(c) => send(cam, { photo: c })} onSkip={kmode(cam) === 'optional' ? () => send(cam) : undefined}
-        onUnavailable={kmode(cam) === 'mandatory' && found.photo_policy?.allow_exception ? (reason) => send(cam, { photo_exception: reason }) : undefined} />}
     </>
   );
 }
