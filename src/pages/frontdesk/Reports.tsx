@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ClipboardList, FileSpreadsheet, FileText, Play, Printer } from 'lucide-react';
 import { api, downloadFile } from '../../lib/api.ts';
-import { useApi, useToast } from '../../lib/ctx.tsx';
-import { addDays, todayIST } from '../../lib/format.ts';
+import { useApi, useApp, useToast } from '../../lib/ctx.tsx';
+import { addDays } from '../../lib/format.ts';
 import { Button, Card, Empty, ErrorBox, Field, PageHeader, Spinner } from '../../components/ui.tsx';
 import { EmployeePicker, esc, printHtml, useFdMeta } from '../../components/fd.tsx';
 import type { EmpOpt } from '../../components/fd.tsx';
@@ -17,7 +17,8 @@ export default function FdReports() {
   const { fail, toast } = useToast();
   const defs = useApi<ReportDef[]>('/front-desk/reports');
   const [key, setKey] = useState(() => new URLSearchParams(location.search).get('r') ?? '');
-  const [f, setF] = useState({ from: addDays(todayIST(), -30), to: todayIST(), branch: '', status: '', q: '' });
+  const { today } = useApp();
+  const [f, setF] = useState({ from: addDays(today, -30), to: today, branch: '', status: '', q: '' });
   const [emp, setEmp] = useState<EmpOpt | null>(null);
   const [sort, setSort] = useState<{ col: number; dir: 'asc' | 'desc' } | null>(null);
   const [page, setPage] = useState(1);

@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, BadgeCheck, Bell, Boxes, CalendarClock, ClipboardCheck, ConciergeBell, DoorClosed, DoorOpen, Hourglass, LogIn, LogOut, MonitorSmartphone,
   Package, PackageCheck, PackageOpen, RefreshCw, Send, Timer, UserCheck, Users, Wifi, WifiOff } from 'lucide-react';
-import { useApi, useAuth } from '../../lib/ctx.tsx';
-import { fmtDate, fmtDateTime, todayIST } from '../../lib/format.ts';
+import { useApi, useApp, useAuth } from '../../lib/ctx.tsx';
+import { fmtDate, fmtDateTime } from '../../lib/format.ts';
 import { Button, Card, CardHeader, Empty, ErrorBox, PageHeader, Spinner, Stat } from '../../components/ui.tsx';
 import { useFdMeta } from '../../components/fd.tsx';
 
@@ -36,12 +36,13 @@ function useOnline(): boolean { const [o, setO] = useState(navigator.onLine); us
 
 export default function FrontDeskDashboard() {
   const { user, can } = useAuth();
+  const { today } = useApp();   // the server's calendar date (IST)
   const meta = useFdMeta();
   const nav = useNavigate();
   const now = useClock();
   const online = useOnline();
   const [branch, setBranch] = useState('');
-  const [date, setDate] = useState(todayIST());
+  const [date, setDate] = useState(today);
   const [tick, setTick] = useState(0);
   const d = useApi<any>('/front-desk/dashboard', { branch: branch || 'all', date }, [branch, date, tick]);
   useEffect(() => { const t = setInterval(() => setTick((x) => x + 1), 60_000); return () => clearInterval(t); }, []);   // live refresh every minute
@@ -78,7 +79,7 @@ export default function FrontDeskDashboard() {
               {meta.scope.all && <option value="">All branches</option>}{!meta.scope.all && <option value="">All my branches</option>}
               {meta.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>)}
-          <input aria-label="Date filter" type="date" className="input !w-auto !py-1.5 text-sm" value={date} max={todayIST()} onChange={(e) => setDate(e.target.value || todayIST())} />
+          <input aria-label="Date filter" type="date" className="input !w-auto !py-1.5 text-sm" value={date} max={today} onChange={(e) => setDate(e.target.value || today)} />
         </div>
       </Card>
 
@@ -96,7 +97,7 @@ export default function FrontDeskDashboard() {
               <AlertTriangle className="size-5 text-rose-600" /><strong className="text-sm">Overdue</strong>
               {overdue.map(([k, label, link]) => <button key={k} onClick={() => nav(link)} className="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300">{d.data.cards[k]} {label}</button>)}
             </Card>)}
-          {date !== todayIST() && <p className="muted mb-2 text-xs">Showing counts for {fmtDate(date)}. “Inside now” figures always reflect the current moment.</p>}
+          {date !== today && <p className="muted mb-2 text-xs">Showing counts for {fmtDate(date)}. “Inside now” figures always reflect the current moment.</p>}
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
             {cards.map((c) => <Stat key={c.key} label={c.label} value={d.data.cards[c.key]} icon={c.icon} tone={c.tone} hint={c.key === 'visitors_inside' && d.data.cards.visitors_inside_headcount != null ? `${d.data.cards.visitors_inside_headcount} people incl. accompanying` : c.hint} onClick={() => nav(c.link)} />)}
           </div>
