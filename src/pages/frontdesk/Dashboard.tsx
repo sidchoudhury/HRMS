@@ -43,6 +43,7 @@ export default function FrontDeskDashboard() {
   const online = useOnline();
   const [branch, setBranch] = useState('');
   const [date, setDate] = useState(today);
+  useEffect(() => { setDate(today); }, [today]);   // follow the server's date once it has loaded
   const [tick, setTick] = useState(0);
   const d = useApi<any>('/front-desk/dashboard', { branch: branch || 'all', date }, [branch, date, tick]);
   useEffect(() => { const t = setInterval(() => setTick((x) => x + 1), 60_000); return () => clearInterval(t); }, []);   // live refresh every minute

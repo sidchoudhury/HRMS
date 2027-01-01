@@ -19,6 +19,7 @@ export default function FdReports() {
   const [key, setKey] = useState(() => new URLSearchParams(location.search).get('r') ?? '');
   const { today } = useApp();
   const [f, setF] = useState({ from: addDays(today, -30), to: today, branch: '', status: '', q: '' });
+  useEffect(() => { setF((x) => ({ ...x, from: addDays(today, -30), to: today })); }, [today]);   // follow the server's date once it has loaded
   const [emp, setEmp] = useState<EmpOpt | null>(null);
   const [sort, setSort] = useState<{ col: number; dir: 'asc' | 'desc' } | null>(null);
   const [page, setPage] = useState(1);

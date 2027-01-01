@@ -509,6 +509,7 @@ function RegisterTab({ meta, q0 }: { meta: FdMeta; q0: string }) {
   const { fail } = useToast();
   const [from, setFrom] = useState(addDays(today, -30));
   const [to, setTo] = useState(today);
+  useEffect(() => { setFrom(addDays(today, -30)); setTo(today); }, [today]);   // follow the server's date once it has loaded
   const [q, setQ] = useState(q0);
   const [kind, setKind] = useState<'in' | 'out'>('in');
   const { data, loading, error } = useApi<Row[]>(`/front-desk/couriers/${kind}`, { from, to, q, status: 'all', limit: 500 }, [from, to, q, kind]);

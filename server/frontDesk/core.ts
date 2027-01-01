@@ -153,7 +153,10 @@ export const phoneAny = (v: unknown): string | null => {
 };
 export const isoOrNull = (v: unknown, label: string): string | null => {
   if (v == null || v === '') return null;
-  const t = Date.parse(String(v));
+  // a value without a zone (what <input type="datetime-local"> sends) is Indian Standard Time, not server time
+  let x = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(x)) x += '+05:30';
+  const t = Date.parse(x);
   if (!Number.isFinite(t)) bad(`${label} is not a valid date and time.`);
   return new Date(t).toISOString();
 };
