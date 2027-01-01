@@ -206,7 +206,7 @@ export function FdFile({ kind, id, field, alt, className = 'size-16 rounded-lg',
   }, [kind, id, field]);
   if (!url) return <span className={`inline-block animate-pulse bg-slate-200 dark:bg-slate-700 ${className}`} />;
   if (type === 'application/pdf' || link) return <a href={url} target="_blank" rel="noreferrer" className="text-sm font-semibold text-emerald-700 underline dark:text-emerald-400">Open {alt}</a>;
-  return <img src={url} alt={alt} className={`object-cover ${className}`} />;
+  return <img src={url} alt={alt} className={`${field.startsWith("signature") ? "object-contain" : "object-cover"} ${className}`} />;
 }
 
 /** Opens a print window with the given HTML body (passes, labels, receipts). Uses only local content. */
