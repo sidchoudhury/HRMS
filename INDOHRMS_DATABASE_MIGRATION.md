@@ -124,3 +124,11 @@ Settings keys added on first use (no migration): `onboarding_document_rules`, `o
 
 **Rollback:** run the `down` scripts (drop the new tables; drop `gps_pings.session_id` and its index; drop the two `documents` columns), or restore `…_premigrate8.sqlite`. Rolling back loses third-party, GPS-session, registration-draft and custody data written after the migration; archived document versions would become current rows again only if restored from backup.
 
+
+## Migration 12 — Front Desk Management (additive)
+
+Adds `fd_sequences`, `fd_visitors`, `fd_visits`, `fd_couriers_in`, `fd_couriers_out`, `fd_materials`,
+`fd_material_returns`, `fd_interview_checkins`, `fd_devices`, `fd_idempotency`, `fd_notify_log` and the nullable column
+`user_access.front_desk_mode`. Nothing existing is altered or removed; the down script drops only these. Verified with
+`npm run migrate:dry-run` on a copy of a version-11 database (applied, reversed, all tables restored). See
+`INDOHRMS_FRONT_DESK.md`.
