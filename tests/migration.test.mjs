@@ -35,17 +35,19 @@ test('previous-version database upgrades with a backup, keeps every row and tota
     DROP TABLE tp_payments; DROP TABLE tp_attendance_history; DROP TABLE tp_attendance; DROP TABLE tp_status_history; DROP TABLE tp_workers; DROP TABLE tp_companies;
     DROP TABLE geofence_state; DROP TABLE geofences; DROP INDEX gps_pings_session; ALTER TABLE gps_pings DROP COLUMN session_id; DROP TABLE gps_sessions;
     DROP TABLE onboarding_registrations; ALTER TABLE documents DROP COLUMN archived_reason; ALTER TABLE documents DROP COLUMN archived_at;
-    DROP TABLE tool_audits; DROP TABLE tool_custody;`);
+    DROP TABLE tool_audits; DROP TABLE tool_custody;
+    DROP TABLE fd_notify_log; DROP TABLE fd_idempotency; DROP TABLE fd_devices; DROP TABLE fd_interview_checkins; DROP TABLE fd_material_returns; DROP TABLE fd_materials;
+    DROP TABLE fd_couriers_out; DROP TABLE fd_couriers_in; DROP TABLE fd_visits; DROP TABLE fd_visitors; DROP TABLE fd_sequences;`);
   const before = counts(db), totals = money(db);
   db.close();
 
   await srv.restart();
   db = new DatabaseSync(file, { readOnly: true });
-  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('attendance') WHERE name = 'shift_start'").get());
   assert.ok(db.prepare("SELECT 1 FROM pragma_table_info('branches') WHERE name = 'timezone'").get());
   for (const [table, col] of [['gps_pings', 'session_id'], ['documents', 'archived_at']]) assert.ok(db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col), `${table}.${col} added`);
-  for (const table of ['tp_companies', 'tp_workers', 'tp_attendance', 'tp_payments', 'gps_sessions', 'geofences', 'onboarding_registrations', 'tool_custody', 'tool_audits']) assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), `${table} created`);
+  for (const table of ['tp_companies', 'tp_workers', 'tp_attendance', 'tp_payments', 'gps_sessions', 'geofences', 'onboarding_registrations', 'tool_custody', 'tool_audits', 'fd_visits', 'fd_visitors', 'fd_couriers_in', 'fd_couriers_out', 'fd_materials', 'fd_material_returns', 'fd_interview_checkins', 'fd_devices', 'fd_sequences']) assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), `${table} created`);
   assert.equal(db.prepare("SELECT count(*) c FROM statutory_rules WHERE status = 'unreviewed'").get().c, 5, 'statutory rules seeded as unreviewed');
   const after = counts(db);
   for (const k of Object.keys(before)) if (k !== 'audit_logs') assert.equal(after[k], before[k], `${k} rows preserved`);

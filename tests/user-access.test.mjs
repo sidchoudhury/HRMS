@@ -269,7 +269,7 @@ test('branch-wise access: a company-wide HR profile can be narrowed to selected 
   assert.equal((await staffHr.get('/employees')).data.length, listBefore.length, 'restored');
 });
 
-test('Front Desk kiosk: legacy restriction by default, explicit scoped opt-in, nothing else granted, revocable', async () => {
+test('Front Desk opt-in: legacy restriction by default, explicit scoped Reception grant (kiosk + front desk only), nothing else granted, revocable', async () => {
   const otherA = (await rows(admin, { branch: A })).find((r) => r.user_id && r.user_id !== staffEmp.user.id && r.profile === 'employee');
   const inB = (await admin.get(`/employees/${staffEmp2.user.employee_id}`)).data.code;
   const kiosk = (c, q) => c.get('/attendance/kiosk/lookup?code=' + encodeURIComponent(q));
@@ -279,11 +279,14 @@ test('Front Desk kiosk: legacy restriction by default, explicit scoped opt-in, n
   const before = (await staffEmp.get('/auth/me')).data.permissions;
   const pv = await admin.post(`/admin/users/${staffEmp.user.id}/access/preview`, { front_desk: true, front_desk_branches: [A] });
   assert.deepEqual(pv.data.effective.kiosk, ['view', 'create']);
-  assert.ok(pv.data.warnings.some((w) => /Front Desk adds Front Desk Kiosk view and create only/.test(w)));
+  assert.deepEqual(pv.data.effective.front_desk, ['view', 'create', 'edit']);
+  assert.ok(pv.data.warnings.some((w) => /Front Desk \(Reception\) adds the attendance kiosk and front desk operations/.test(w)));
   assert.equal((await admin.put(`/admin/users/${staffEmp.user.id}/access`, { front_desk: true, front_desk_branches: [A] })).status, 200);
   const me = (await staffEmp.get('/auth/me')).data.permissions;
   assert.deepEqual(me.kiosk, ['view', 'create']);
-  for (const [m, acts] of Object.entries(me)) if (m !== 'kiosk') assert.deepEqual(acts, before[m], `${m} unchanged`);
+  assert.deepEqual(me.front_desk, ['view', 'create', 'edit']);
+  for (const [m, acts] of Object.entries(me)) if (m !== 'kiosk' && m !== 'front_desk') assert.deepEqual(acts, before[m], `${m} unchanged`);
+  for (const m of ['payroll', 'employees', 'recruitment', 'dossier', 'letters']) assert.deepEqual(me[m] ?? [], before[m] ?? [], `${m} not gained`);
   const look = await kiosk(staffEmp, otherA.code);
   assert.equal(look.status, 200, JSON.stringify(look.data));
   const punch = await staffEmp.post('/attendance/kiosk', { code: otherA.code, action: 'in', photo_exception: 'Synthetic test: camera not used' });
