@@ -81,7 +81,7 @@ test('administrator: sidebar page, search, reset password shown once, forced cha
   await p.getByLabel('Front Desk operator').check();
   assert.ok(await p.getByRole('button', { name: 'Save access' }).isDisabled(), 'save needs a preview first');
   await p.getByRole('button', { name: 'Preview effective permissions' }).click();
-  await p.getByTestId('access-preview').getByText(/Front Desk Kiosk.*\+ view, create/).waitFor();
+  await p.getByTestId('access-preview').getByText(/Employee Attendance Kiosk.*\+ view, create/).waitFor();
   await p.getByTestId('access-preview').getByText(/does not add attendance approval/).waitFor();
   if (SHOTS) { await p.waitForTimeout(300); await p.screenshot({ path: `${SHOTS}/ua-preview.png` }); }
   await p.getByRole('button', { name: 'Save access' }).click();
@@ -93,8 +93,8 @@ test('administrator: sidebar page, search, reset password shown once, forced cha
 
 test('Front Desk operator (Employee profile) uses the kiosk for a colleague in the granted branch', { skip: !pw && 'playwright not installed' }, async () => {
   const { p, ctx, errors } = await page(operator.email, 'Synthetic1234');
-  await p.getByRole('link', { name: 'Front Desk Kiosk' }).click();
-  await p.getByRole('heading', { name: 'Front Desk Kiosk' }).waitFor();
+  await p.getByRole('link', { name: 'Employee Attendance Kiosk' }).click();
+  await p.getByRole('heading', { name: 'Employee Attendance Kiosk' }).waitFor();
   const code = (await admin.get(`/employees/${target.id}`)).data.code;
   await p.getByLabel('Employee ID', { exact: true }).fill(code);
   await p.getByRole('button', { name: 'Find' }).click();

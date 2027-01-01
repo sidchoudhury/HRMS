@@ -45,7 +45,7 @@ export function EnterpriseSidebar({ collapsed, setCollapsed, mobileOpen, closeMo
                   return (
                     <li key={i.path}>
                       {head && <p className="mt-2 mb-0.5 px-2.5 text-[10px] font-semibold text-slate-400 italic">{head}</p>}
-                      <NavLink to={i.path} title={mini ? i.label : undefined} onClick={closeMobile}
+                      <NavLink to={i.path} end={i.path === "/front-desk"} title={mini ? i.label : undefined} onClick={closeMobile}
                         className={({ isActive }) => `group flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-semibold transition ${mini ? 'justify-center' : ''} ${isActive ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}>
                         <i.icon className="size-[18px] shrink-0" />
                         {!mini && <span className="flex-1 truncate">{i.label}</span>}

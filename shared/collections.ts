@@ -1,5 +1,6 @@
 // Single source of truth for generic HRMS resources.
 // Used by the server (validation, RBAC, state machine) and the client (forms, tables).
+import { MOVEMENT_CATEGORIES } from './frontDesk.ts';
 
 export type Role = 'super_admin' | 'hr' | 'manager' | 'finance' | 'employee';
 export type Action = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export';
@@ -297,7 +298,9 @@ export const COLLECTIONS: CollectionDef[] = [
     fields: [s('visit_type', 'Visit type', ['Customer Visit', 'Branch Visit', 'Tool Movement'], { required: true, table: true }), t('destination', 'Customer / branch name', { required: true, table: true }),
       t('address', 'Destination address'), n('dest_lat', 'Destination latitude', { min: -90, max: 90 }), n('dest_lng', 'Destination longitude', { min: -180, max: 180 }),
       d('date', 'Date', { required: true, table: true }), tm('expected_out', 'Expected out', { required: true, table: true }), tm('expected_return', 'Expected return', { required: true, table: true }),
-      ta('purpose', 'Purpose of visit', { required: true }), t('out_at', 'Actual out', { computed: true }), t('returned_at', 'Actual return', { computed: true }), t('verified_by', 'Return verified by', { computed: true }),
+      ta('purpose', 'Purpose of visit', { required: true }),
+      // optional Front Desk movement category (older passes without it fall back to the visit type)
+      s('movement_category', 'Movement category', MOVEMENT_CATEGORIES), t('out_at', 'Actual out', { computed: true }), t('returned_at', 'Actual return', { computed: true }), t('verified_by', 'Return verified by', { computed: true }),
       // tool movement passes are raised from the Electrical Tools Lab, which fills these from the custodian's active custody
       t('tools_summary', 'Tools carried', { computed: true })],
     initial: 'pending',
@@ -523,9 +526,10 @@ export const MODULES: ModuleDef[] = [
   { key: 'attendance', label: 'Attendance & Punches', section: 'Time & Attendance' },
   { key: 'leave', label: 'Leave Management', section: 'Time & Attendance' },
   { key: 'shifts_holidays', label: 'Shifts & Holidays', section: 'Time & Attendance' },
-  { key: 'kiosk', label: 'Front Desk Kiosk', section: 'Time & Attendance' },
   { key: 'gate_pass', label: 'Staff Movement & Pass', section: 'Time & Attendance' },
   { key: 'rules', label: 'Rules & Regulations', section: 'Time & Attendance' },
+  { key: 'front_desk', label: 'Front Desk Management', section: 'Front Desk' },
+  { key: 'kiosk', label: 'Employee Attendance Kiosk', section: 'Front Desk' },
   { key: 'activity', label: 'Activity Monitoring', section: 'Field Operations' },
   { key: 'site_visits', label: 'Site Visits & Card OCR', section: 'Field Operations' },
   { key: 'gps', label: 'Live GPS Telemetry', section: 'Field Operations' },
@@ -567,6 +571,8 @@ const M: Record<string, [string, string, string, string, string]> = {
   leave: ['vceax', 'vceax', 'vca', 'vc', 'vc'],
   shifts_holidays: ['vced', 'vced', 'v', 'v', 'v'],
   kiosk: ['vc', 'vc', 'vc', '', ''],
+  // visitors, couriers, interviews, movement, materials; receptionists / security get it through the Front Desk opt-in (util.ts)
+  front_desk: ['vcedax', 'vceax', 'va', '', ''],
   gate_pass: ['vca', 'vc', 'vca', 'vc', 'vc'],
   rules: ['vced', 'vced', 'v', 'v', 'v'],
   activity: ['vced', 'vced', 'vce', 'vc', 'vc'],

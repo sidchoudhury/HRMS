@@ -17,7 +17,17 @@ import Letters from './pages/Letters.tsx';
 import Dossier from './pages/Dossier.tsx';
 import ThirdParty from './pages/ThirdParty.tsx';
 import ToolsLab from './pages/ToolsLab.tsx';
-import { Attendance, Kiosk } from './pages/Attendance.tsx';
+import { Attendance } from './pages/Attendance.tsx';
+import FdDashboard from './pages/frontdesk/Dashboard.tsx';
+import Kiosk, { KioskScreen } from './pages/frontdesk/Kiosk.tsx';
+import FdVisitors from './pages/frontdesk/Visitors.tsx';
+import FdCouriers from './pages/frontdesk/Couriers.tsx';
+import FdInterviews from './pages/frontdesk/Interviews.tsx';
+import FdMovement from './pages/frontdesk/Movement.tsx';
+import FdMaterials from './pages/frontdesk/Materials.tsx';
+import FdReports from './pages/frontdesk/Reports.tsx';
+import FdSettings from './pages/frontdesk/Settings.tsx';
+import MyFrontDesk from './pages/frontdesk/MyFrontDesk.tsx';
 import Leave from './pages/Leave.tsx';
 import ShiftsHolidays from './pages/ShiftsHolidays.tsx';
 import GatePass from './pages/GatePass.tsx';
@@ -56,7 +66,11 @@ const ROUTES: [string, string, ReactNode][] = [
   ['/recruitment', 'recruitment', <Recruitment />], ['/performance', 'performance', <S.Performance />], ['/training', 'training', <S.Training />],
   ['/letters', 'letters', <Letters />], ['/dossier', 'dossier', <Dossier />], ['/third-party', 'third_party', <ThirdParty />],
   ['/attendance', 'attendance', <Attendance />], ['/leave', 'leave', <Leave />], ['/shifts-holidays', 'shifts_holidays', <ShiftsHolidays />],
-  ['/kiosk', 'kiosk', <Kiosk />], ['/gate-pass', 'gate_pass', <GatePass />], ['/rules', 'rules', <S.Rules />],
+  ['/gate-pass', 'gate_pass', <GatePass />], ['/rules', 'rules', <S.Rules />],
+  ['/front-desk', 'front_desk', <FdDashboard />], ['/kiosk', 'kiosk', <Kiosk />], ['/front-desk/visitors', 'front_desk', <FdVisitors />],
+  ['/front-desk/couriers', 'front_desk', <FdCouriers />], ['/front-desk/interviews', 'front_desk', <FdInterviews />], ['/front-desk/movement', 'front_desk', <FdMovement />],
+  ['/front-desk/materials', 'front_desk', <FdMaterials />], ['/front-desk/reports', 'front_desk', <FdReports />], ['/front-desk/settings', 'front_desk', <FdSettings />],
+  ['/my-front-desk', 'dashboard', <MyFrontDesk />],
   ['/activity', 'activity', <S.ActivityMonitoring />], ['/site-visits', 'site_visits', <S.SiteVisits />], ['/gps', 'gps', <Gps />],
   ['/tasks', 'tasks', <Tasks />], ['/tools-lab', 'tools_lab', <ToolsLab />], ['/assets', 'assets', <S.Assets />],
   ['/payroll', 'payroll', <Payroll />], ['/expenses-loans', 'expenses_loans', <S.ExpensesLoans />], ['/travel-claims', 'travel_claims', <S.TravelClaims />], ['/fnf', 'fnf', <Fnf />],
@@ -78,6 +92,8 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<Navigate to={preferMobile() ? '/m' : home} replace />} />
       <Route path="/m/*" element={<MobileApp />} />
+      {/* public-facing kiosk: full screen, outside the administrative shell */}
+      <Route path="/kiosk/screen" element={<Guard module="kiosk"><KioskScreen /></Guard>} />
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to={home} replace />} />
         {Object.values(ROLE_HOME).map((p) => <Route key={p} path={p} element={<RoleDashboard />} />)}

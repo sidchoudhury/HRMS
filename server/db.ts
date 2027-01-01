@@ -297,6 +297,83 @@ export const MIGRATIONS: { version: number; name: string; up: string; down?: str
     DROP TABLE IF EXISTS tool_audits; DROP TABLE IF EXISTS tool_custody;
     DELETE FROM schema_migrations WHERE version = 11;
   ` },
+  // ── Front Desk Management (additive only: new fd_* tables and one nullable user_access column; no existing row is changed) ──
+  { version: 12, name: 'front desk: visitors, inward / outward couriers, material register with partial returns, interview check-in, kiosk devices, numbering, reminder log', up: `
+    ALTER TABLE user_access ADD COLUMN front_desk_mode TEXT;
+    CREATE TABLE IF NOT EXISTS fd_sequences (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS fd_visitors (
+      id TEXT PRIMARY KEY, mobile TEXT NOT NULL UNIQUE, name TEXT NOT NULL, company TEXT, visits INTEGER NOT NULL DEFAULT 0, last_visit_at TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS fd_visits (
+      id TEXT PRIMARY KEY, pass_no TEXT NOT NULL UNIQUE, qr_token TEXT NOT NULL UNIQUE, visitor_id TEXT NOT NULL REFERENCES fd_visitors(id), branch_id TEXT NOT NULL REFERENCES branches(id),
+      name TEXT NOT NULL, mobile TEXT NOT NULL, company TEXT, category TEXT NOT NULL, purpose TEXT NOT NULL, host_employee_id TEXT REFERENCES employees(id), department TEXT,
+      accompanying INTEGER NOT NULL DEFAULT 0, vehicle_no TEXT, expected_arrival TEXT, expected_departure TEXT, valid_until TEXT, checked_in_at TEXT, checked_out_at TEXT,
+      status TEXT NOT NULL, photo_key TEXT, id_verification TEXT, remarks TEXT, source TEXT NOT NULL DEFAULT 'reception', candidate_id TEXT, interview_id TEXT,
+      decision_by TEXT, decision_at TEXT, decision_reason TEXT, checkout_by TEXT, checkout_reason TEXT, receptionist_id TEXT, receptionist_name TEXT, retention_purged_at TEXT,
+      history TEXT NOT NULL DEFAULT '[]', created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS fd_visits_branch ON fd_visits(branch_id, status);
+    CREATE INDEX IF NOT EXISTS fd_visits_host ON fd_visits(host_employee_id, status);
+    CREATE INDEX IF NOT EXISTS fd_visits_mobile ON fd_visits(mobile);
+    CREATE INDEX IF NOT EXISTS fd_visits_created ON fd_visits(created_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS fd_visits_inside_once ON fd_visits(visitor_id) WHERE status = 'checked_in';
+    CREATE TABLE IF NOT EXISTS fd_couriers_in (
+      id TEXT PRIMARY KEY, receipt_no TEXT NOT NULL UNIQUE, branch_id TEXT NOT NULL REFERENCES branches(id), received_at TEXT NOT NULL, courier_company TEXT NOT NULL,
+      awb TEXT, awb_key TEXT, sender_name TEXT NOT NULL, sender_company TEXT, sender_phone TEXT, recipient_employee_id TEXT NOT NULL REFERENCES employees(id), department TEXT,
+      package_type TEXT NOT NULL, packages INTEGER NOT NULL DEFAULT 1, package_condition TEXT NOT NULL, photo_key TEXT, received_by TEXT, received_by_name TEXT,
+      storage_location TEXT, remarks TEXT, status TEXT NOT NULL, notified_at TEXT, collected_at TEXT, collected_by_employee_id TEXT REFERENCES employees(id), collected_by_name TEXT,
+      on_behalf_of INTEGER NOT NULL DEFAULT 0, ack_method TEXT, ack_at TEXT, otp_hash TEXT, otp_expires_at TEXT, signature_key TEXT, handed_over_by TEXT,
+      history TEXT NOT NULL DEFAULT '[]', created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS fd_cin_awb ON fd_couriers_in(awb_key) WHERE awb_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS fd_cin_branch ON fd_couriers_in(branch_id, status);
+    CREATE INDEX IF NOT EXISTS fd_cin_recipient ON fd_couriers_in(recipient_employee_id, status);
+    CREATE TABLE IF NOT EXISTS fd_couriers_out (
+      id TEXT PRIMARY KEY, dispatch_no TEXT NOT NULL UNIQUE, branch_id TEXT NOT NULL REFERENCES branches(id), requested_by_employee_id TEXT REFERENCES employees(id), department TEXT,
+      recipient_name TEXT NOT NULL, recipient_company TEXT, recipient_phone TEXT, address TEXT NOT NULL, city TEXT NOT NULL, state TEXT NOT NULL, pincode TEXT NOT NULL,
+      courier_company TEXT, awb TEXT, awb_key TEXT, package_description TEXT NOT NULL, package_type TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, weight_kg REAL,
+      charges REAL, payment_mode TEXT, expected_delivery TEXT, dispatched_at TEXT, dispatched_by TEXT, receipt_key TEXT, pod_key TEXT, delivered_at TEXT, status TEXT NOT NULL,
+      remarks TEXT, history TEXT NOT NULL DEFAULT '[]', created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS fd_cout_awb ON fd_couriers_out(awb_key) WHERE awb_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS fd_cout_branch ON fd_couriers_out(branch_id, status);
+    CREATE INDEX IF NOT EXISTS fd_cout_requester ON fd_couriers_out(requested_by_employee_id, status);
+    CREATE TABLE IF NOT EXISTS fd_materials (
+      id TEXT PRIMARY KEY, pass_no TEXT NOT NULL UNIQUE, qr_token TEXT NOT NULL UNIQUE, branch_id TEXT NOT NULL REFERENCES branches(id), direction TEXT NOT NULL CHECK (direction IN ('in','out')),
+      txn_at TEXT NOT NULL, description TEXT NOT NULL, category TEXT NOT NULL, quantity REAL NOT NULL CHECK (quantity > 0), unit TEXT NOT NULL, serial_no TEXT, asset_id TEXT,
+      item_condition TEXT, vendor TEXT, carrier_name TEXT, carrier_phone TEXT, vehicle_no TEXT, responsible_employee_id TEXT REFERENCES employees(id), department TEXT, purpose TEXT,
+      returnable INTEGER NOT NULL DEFAULT 0, expected_return TEXT, returned_qty REAL NOT NULL DEFAULT 0, actual_return_at TEXT, status TEXT NOT NULL,
+      approval_status TEXT NOT NULL DEFAULT 'not_required', approved_by TEXT, approved_at TEXT, approval_note TEXT, photo_key TEXT, challan_key TEXT,
+      receptionist_id TEXT, receptionist_name TEXT, remarks TEXT, history TEXT NOT NULL DEFAULT '[]', created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL,
+      CHECK (returned_qty >= 0 AND returned_qty <= quantity)
+    );
+    CREATE INDEX IF NOT EXISTS fd_mat_branch ON fd_materials(branch_id, status);
+    CREATE INDEX IF NOT EXISTS fd_mat_resp ON fd_materials(responsible_employee_id);
+    CREATE TABLE IF NOT EXISTS fd_material_returns (
+      id TEXT PRIMARY KEY, material_id TEXT NOT NULL REFERENCES fd_materials(id), quantity REAL NOT NULL CHECK (quantity > 0), returned_at TEXT NOT NULL, item_condition TEXT,
+      received_by TEXT, received_by_name TEXT, remarks TEXT
+    );
+    CREATE INDEX IF NOT EXISTS fd_mat_ret ON fd_material_returns(material_id);
+    CREATE TABLE IF NOT EXISTS fd_interview_checkins (
+      id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, interview_id TEXT NOT NULL, date TEXT NOT NULL, branch_id TEXT, status TEXT NOT NULL,
+      arrived_at TEXT, started_at TEXT, completed_at TEXT, departed_at TEXT, visit_id TEXT REFERENCES fd_visits(id), history TEXT NOT NULL DEFAULT '[]',
+      created_by TEXT, created_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL, UNIQUE (candidate_id, interview_id)
+    );
+    CREATE INDEX IF NOT EXISTS fd_int_date ON fd_interview_checkins(date, branch_id);
+    CREATE TABLE IF NOT EXISTS fd_devices (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, branch_id TEXT NOT NULL REFERENCES branches(id), token_hash TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1,
+      registered_by TEXT, registered_at TEXT NOT NULL, last_seen_at TEXT, revoked_by TEXT, revoked_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS fd_idempotency (key TEXT PRIMARY KEY, user_id TEXT NOT NULL, response TEXT NOT NULL, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS fd_notify_log (key TEXT PRIMARY KEY, at TEXT NOT NULL);
+  `, down: `
+    DROP TABLE IF EXISTS fd_notify_log; DROP TABLE IF EXISTS fd_idempotency; DROP TABLE IF EXISTS fd_devices; DROP TABLE IF EXISTS fd_interview_checkins;
+    DROP TABLE IF EXISTS fd_material_returns; DROP TABLE IF EXISTS fd_materials; DROP TABLE IF EXISTS fd_couriers_out; DROP TABLE IF EXISTS fd_couriers_in;
+    DROP TABLE IF EXISTS fd_visits; DROP TABLE IF EXISTS fd_visitors; DROP TABLE IF EXISTS fd_sequences;
+    ALTER TABLE user_access DROP COLUMN front_desk_mode;
+    DELETE FROM schema_migrations WHERE version = 12;
+  ` },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 function runMigrations(): void {

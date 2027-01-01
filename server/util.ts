@@ -91,21 +91,29 @@ export const invalidateMatrix = () => { matrixCache = null; };
 /** Per-user access settings kept by User & Access Management (table user_access). No row = legacy behaviour.
  *  branch_ids: narrows a company-wide profile (HR / Finance) to these branches; never widens any profile.
  *  front_desk: explicit admin opt-in adding Front Desk Kiosk view/create, limited to front_desk_branches. */
-export interface UserAccess { branch_ids: string[] | null; front_desk: boolean; front_desk_branches: string[] }
+export type FrontDeskMode = 'reception' | 'security';
+export interface UserAccess { branch_ids: string[] | null; front_desk: boolean; front_desk_branches: string[]; front_desk_mode: FrontDeskMode }
 const accessMemo = new WeakMap<object, UserAccess>();
 export function accessOf(u: { id?: string }): UserAccess {
   const hit = accessMemo.get(u);
   if (hit) return hit;
-  const r = u.id ? get('SELECT branch_ids, front_desk, front_desk_branches FROM user_access WHERE user_id = ?', u.id) : undefined;
-  const out: UserAccess = { branch_ids: r?.branch_ids ? JSON.parse(r.branch_ids) : null, front_desk: !!r?.front_desk, front_desk_branches: r?.front_desk_branches ? JSON.parse(r.front_desk_branches) : [] };
+  const r = u.id ? get('SELECT * FROM user_access WHERE user_id = ?', u.id) : undefined;
+  const out: UserAccess = { branch_ids: r?.branch_ids ? JSON.parse(r.branch_ids) : null, front_desk: !!r?.front_desk, front_desk_branches: r?.front_desk_branches ? JSON.parse(r.front_desk_branches) : [],
+    front_desk_mode: r?.front_desk_mode === 'security' ? 'security' : 'reception' };
   accessMemo.set(u, out);
   return out;
 }
 export const FRONT_DESK_ACTIONS: Action[] = ['view', 'create'];
+/** What the Front Desk opt-in adds, by mode. Reception: kiosk plus front desk operations (register, receive, dispatch, check in / out).
+ *  Security: pass verification and entry / exit recording only (view + edit), no kiosk and no registration. Never payroll, salary or documents. */
+export const FRONT_DESK_GRANTS: Record<FrontDeskMode, Record<string, Action[]>> = {
+  reception: { kiosk: ['view', 'create'], front_desk: ['view', 'create', 'edit'] },
+  security: { front_desk: ['view', 'edit'] },
+};
 
 /** Effective permissions from parts: the profile's matrix row, narrowed by custom roles (profile AND role; never adds),
  *  then the explicit Front Desk opt-in (kiosk view/create only). Used for live checks and for previews before saving. */
-export function effectivePermissions(role: string, customKeys: string[], frontDesk: boolean): Record<string, Action[]> {
+export function effectivePermissions(role: string, customKeys: string[], frontDesk: boolean | FrontDeskMode): Record<string, Action[]> {
   const base = loadMatrix()[role as Role] ?? {};
   let out: Record<string, Action[]> = base;
   if (customKeys.length) {
@@ -120,7 +128,11 @@ export function effectivePermissions(role: string, customKeys: string[], frontDe
       for (const [mod, acts] of Object.entries(base)) out[mod] = FIXED_MODULES.includes(mod) ? acts : acts.filter((a) => allowed.get(mod)?.has(a));
     }
   }
-  if (frontDesk) out = { ...out, kiosk: ACTIONS.filter((a) => (out.kiosk ?? []).includes(a) || FRONT_DESK_ACTIONS.includes(a)) };
+  if (frontDesk) {
+    const grants = FRONT_DESK_GRANTS[frontDesk === 'security' ? 'security' : 'reception'];
+    out = { ...out };
+    for (const [mod, acts] of Object.entries(grants)) out[mod] = ACTIONS.filter((a) => (out[mod] ?? []).includes(a) || acts.includes(a));
+  }
   return out;
 }
 /** Effective module permissions of a user. Users without custom roles or a Front Desk opt-in get exactly the profile row,
@@ -131,7 +143,8 @@ export function permissionsFor(u: { id: string; role: string; roles?: string[] }
   const hit = permsMemo.get(u);
   if (hit) return hit;
   const custom = (u.roles ?? rolesOf(u.id)).filter((r) => r.startsWith(CUSTOM_ROLE_PREFIX));
-  let out = effectivePermissions(u.role, custom, accessOf(u).front_desk);
+  const acc = accessOf(u);
+  let out = effectivePermissions(u.role, custom, acc.front_desk ? acc.front_desk_mode : false);
   // a joiner registered through Onboarding signs in for self-service onboarding only, until HR approves the final review (activation)
   if (pendingActivation((u as { employee_id?: string | null }).employee_id)) out = PRE_ACTIVATION;
   permsMemo.set(u, out);

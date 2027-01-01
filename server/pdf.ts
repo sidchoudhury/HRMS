@@ -106,3 +106,52 @@ export function letterPdf(L: LetterPdf): Buffer {
   out += `trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info << /Producer (INDO HRMS) /Title (${esc(L.subject)} ${esc(L.ref_no)}) >> >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, 'latin1');
 }
+
+/** Landscape A4 register / report table: title block, repeated header row on every page, truncated cells, page numbers. */
+export function tablePdf(title: string, subtitle: string, columns: string[], rows: (string | number | null | undefined)[][], footer = ''): Buffer {
+  const W = 841.89, H = 595.28, M = 28, CW = W - 2 * M, FS = 7, RH = 12;
+  const sample = rows.slice(0, 300);
+  const natural = columns.map((c, i) => Math.max(width(c, FS, true), ...sample.map((r) => width(winAnsi(String(r[i] ?? '')), FS))) + 8);
+  const capped = natural.map((w) => Math.min(w, 180));
+  const k = CW / capped.reduce((a, b) => a + b, 0);
+  const cols = capped.map((w) => w * k);
+  const fit = (s: string, w: number, bold = false) => { let t = winAnsi(s); if (width(t, FS, bold) <= w - 4) return t; while (t.length > 1 && width(t + '...', FS, bold) > w - 4) t = t.slice(0, -1); return t + '...'; };
+  const pages: string[][] = [];
+  let y = 0;
+  const ops = () => pages[pages.length - 1];
+  const txt = (s: string, x: number, yy: number, size: number, bold = false, rgb = '0 0 0') => ops().push(`BT ${rgb} rg /${bold ? 'F2' : 'F1'} ${size} Tf ${x.toFixed(2)} ${yy.toFixed(2)} Td (${esc(s)}) Tj ET`);
+  const header = () => {
+    let x = M;
+    ops().push(`0.93 0.96 0.95 rg ${M} ${y - 3} ${CW} ${RH} re f`);
+    columns.forEach((c, i) => { txt(fit(c, cols[i], true), x + 2, y, FS, true, '0.02 0.3 0.22'); x += cols[i]; });
+    y -= RH;
+  };
+  const page = () => { pages.push([]); y = H - M - 8; if (pages.length === 1) { txt(title, M, y, 13, true, '0.02 0.37 0.27'); y -= 14; if (subtitle) { txt(subtitle, M, y, 8, false, '0.35 0.38 0.42'); y -= 14; } } header(); };
+  page();
+  if (!rows.length) { txt('No records for the selected filters.', M, y - 4, 9); }
+  rows.forEach((r, ri) => {
+    if (y < M + 20) page();
+    if (ri % 2) ops().push(`0.98 0.98 0.98 rg ${M} ${y - 3} ${CW} ${RH} re f`);
+    let x = M;
+    columns.forEach((_c, i) => { txt(fit(String(r[i] ?? ''), cols[i]), x + 2, y, FS); x += cols[i]; });
+    y -= RH;
+  });
+  const objs: string[] = [];
+  const add = (s: string) => { objs.push(s); return objs.length; };
+  const catalog = add(''), pagesId = add(''), f1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'), f2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const kids: number[] = [];
+  pages.forEach((p, i) => {
+    const content = [...p, `BT 0.55 0.55 0.55 rg /F1 7 Tf ${M} 14 Td (${esc(`${footer ? footer + '  ·  ' : ''}Page ${i + 1} of ${pages.length}`)}) Tj ET`].join('\n');
+    const c = add(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${c} 0 R >>`));
+  });
+  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
+  objs[pagesId - 1] = `<< /Type /Pages /Kids [${kids.map((k2) => `${k2} 0 R`).join(' ')}] /Count ${kids.length} >>`;
+  let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
+  const offs: number[] = [];
+  objs.forEach((o, i) => { offs.push(Buffer.byteLength(out, 'latin1')); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = Buffer.byteLength(out, 'latin1');
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info << /Producer (INDO HRMS) /Title (${esc(title)}) >> >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}

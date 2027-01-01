@@ -7,7 +7,8 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import { all, get, run, now, uid, tx } from './db.ts';
 import type { Row } from './db.ts';
-import { HttpError, bad, forbid, notFound, audit, str, effectivePermissions, permissionsFor, profileIsGlobal, accessOf, FRONT_DESK_ACTIONS } from './util.ts';
+import { HttpError, bad, forbid, notFound, audit, str, effectivePermissions, permissionsFor, profileIsGlobal, accessOf, FRONT_DESK_ACTIONS, FRONT_DESK_GRANTS } from './util.ts';
+import type { FrontDeskMode } from './util.ts';
 import type { Req, Handler, SessionUser } from './util.ts';
 import { hashPassword, tempPassword } from './auth.ts';
 import { privacyCtx } from './privacy.ts';
@@ -74,7 +75,7 @@ userAdminRouter.get('/admin/users', h((req, res) => {
       ...(r as Row), must_change: !!r.must_change, is_demo: !!r.is_demo, active_sessions: Number(r.active_sessions ?? 0),
       profile_label: r.profile ? ROLE_LABEL[r.profile as Role] : null,
       custom_roles: held.filter((k) => k.startsWith(CUSTOM_ROLE_PREFIX)).map((k) => ({ key: k, name: customNames.get(k)?.name ?? k, active: !!customNames.get(k)?.active })),
-      access: { branch_ids: a?.branch_ids ? JSON.parse(a.branch_ids) : null, front_desk: !!a?.front_desk, front_desk_branches: a?.front_desk_branches ? JSON.parse(a.front_desk_branches) : [] },
+      access: { branch_ids: a?.branch_ids ? JSON.parse(a.branch_ids) : null, front_desk: !!a?.front_desk, front_desk_branches: a?.front_desk_branches ? JSON.parse(a.front_desk_branches) : [], front_desk_mode: a?.front_desk_mode === 'security' ? 'security' : 'reception' },
     }];
   });
   const filtered = out.filter((r) => !status || status === 'all'
@@ -169,11 +170,11 @@ userAdminRouter.post('/admin/sessions/revoke-stale', h((req, res) => {
 }));
 
 // ───────── Access: custom roles, branch restriction, Front Desk opt-in — preview before save ─────────
-interface Proposal { custom_roles: string[]; branch_ids: string[] | null; front_desk: boolean; front_desk_branches: string[] }
+interface Proposal { custom_roles: string[]; branch_ids: string[] | null; front_desk: boolean; front_desk_branches: string[]; front_desk_mode: FrontDeskMode }
 const label = (m: string) => MODULES.find((x) => x.key === m)?.label ?? m;
 function currentOf(usr: Row): Proposal {
   const a = accessOf({ id: usr.id });
-  return { custom_roles: activeRoles(usr.id).filter((r) => r.startsWith(CUSTOM_ROLE_PREFIX)), branch_ids: a.branch_ids, front_desk: a.front_desk, front_desk_branches: a.front_desk_branches };
+  return { custom_roles: activeRoles(usr.id).filter((r) => r.startsWith(CUSTOM_ROLE_PREFIX)), branch_ids: a.branch_ids, front_desk: a.front_desk, front_desk_branches: a.front_desk_branches, front_desk_mode: a.front_desk_mode };
 }
 function validateProposal(admin: SessionUser, usr: Row, body: any): Proposal {
   const cur = currentOf(usr);
@@ -195,19 +196,22 @@ function validateProposal(admin: SessionUser, usr: Row, body: any): Proposal {
   const frontDesk = body && 'front_desk' in body ? body.front_desk : cur.front_desk;
   if (typeof frontDesk !== 'boolean') bad('Front Desk must be on or off.');
   let fdBranches: string[] = [];
+  const fdMode: FrontDeskMode = body && 'front_desk_mode' in body ? body.front_desk_mode : cur.front_desk_mode;
+  if (fdMode !== 'reception' && fdMode !== 'security') bad('Front Desk mode must be Reception or Security.');
   if (frontDesk) {
     fdBranches = body && 'front_desk_branches' in body ? body.front_desk_branches : (cur.front_desk_branches.length ? cur.front_desk_branches : usr.branch_id ? [usr.branch_id] : []);
     if (!Array.isArray(fdBranches) || !fdBranches.length || fdBranches.some((b) => typeof b !== 'string' || !branches.has(b))) bad('Choose the branch(es) where this person runs the front desk.');
     fdBranches = [...new Set(fdBranches)];
     const mine = permissionsFor(admin);
     if (!FRONT_DESK_ACTIONS.every((a) => mine.kiosk?.includes(a))) forbid('You cannot grant Front Desk Kiosk access you do not hold yourself.');
+    if (!Object.entries(FRONT_DESK_GRANTS[fdMode]).every(([m, acts]) => acts.every((a) => mine[m]?.includes(a)))) forbid('You cannot grant Front Desk access you do not hold yourself.');
     if (!usr.employee_id) bad('Front Desk needs a login linked to an employee record.');
   }
-  return { custom_roles: uniq, branch_ids: branchIds, front_desk: frontDesk, front_desk_branches: fdBranches };
+  return { custom_roles: uniq, branch_ids: branchIds, front_desk: frontDesk, front_desk_branches: fdBranches, front_desk_mode: fdMode };
 }
 function previewOf(usr: Row, cur: Proposal, next: Proposal) {
-  const before = effectivePermissions(usr.role, cur.custom_roles, cur.front_desk);
-  const after = effectivePermissions(usr.role, next.custom_roles, next.front_desk);
+  const before = effectivePermissions(usr.role, cur.custom_roles, cur.front_desk && cur.front_desk_mode);
+  const after = effectivePermissions(usr.role, next.custom_roles, next.front_desk && next.front_desk_mode);
   const profile = effectivePermissions(usr.role, [], false);
   const changes: { module: string; label: string; added: Action[]; removed: Action[] }[] = [];
   for (const m of MODULES) {
@@ -225,7 +229,9 @@ function previewOf(usr: Row, cur: Proposal, next: Proposal) {
   }
   const usable = MODULES.filter((m) => !FIXED_MODULES.includes(m.key) && (after[m.key] ?? []).length).length;
   if (next.custom_roles.length && !usable) warnings.push('With these roles the user can open only the dashboard and other fixed pages.');
-  if (next.front_desk && !(profile.kiosk ?? []).length) warnings.push('Front Desk adds Front Desk Kiosk view and create only, for the selected branches. It does not add attendance approval or any other permission.');
+  if (next.front_desk) warnings.push(next.front_desk_mode === 'security'
+    ? 'Front Desk (Security) adds pass verification and entry / exit recording for the selected branches only. It does not add the kiosk, payroll, salary, bank, documents or recruitment records.'
+    : 'Front Desk (Reception) adds the attendance kiosk and front desk operations (visitors, couriers, interview check-in, gate pass verification, material register) for the selected branches only. It does not add attendance approval, payroll, salary, bank, documents or confidential recruitment records.');
   return { profile: usr.role, profile_label: ROLE_LABEL[usr.role as Role], current: cur, proposed: next, effective: after, changes, warnings };
 }
 userAdminRouter.post('/admin/users/:id/access/preview', h((req, res) => {
@@ -243,9 +249,9 @@ userAdminRouter.put('/admin/users/:id/access', h((req, res) => {
     for (const k of cur.custom_roles.filter((k) => !next.custom_roles.includes(k))) run('UPDATE user_roles SET revoked_at = ?, revoked_by = ? WHERE user_id = ? AND role = ? AND revoked_at IS NULL', now(), u.id, usr.id, k);
     for (const k of next.custom_roles.filter((k) => !cur.custom_roles.includes(k))) run('INSERT INTO user_roles (id, user_id, role, granted_by, granted_at) VALUES (?,?,?,?,?)', uid('ur'), usr.id, k, u.id, now());
     if (next.branch_ids === null && !next.front_desk) run('DELETE FROM user_access WHERE user_id = ?', usr.id);
-    else run(`INSERT INTO user_access (user_id, branch_ids, front_desk, front_desk_branches, updated_by, updated_at) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(user_id) DO UPDATE SET branch_ids = excluded.branch_ids, front_desk = excluded.front_desk, front_desk_branches = excluded.front_desk_branches, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-      usr.id, next.branch_ids ? JSON.stringify(next.branch_ids) : null, next.front_desk ? 1 : 0, next.front_desk ? JSON.stringify(next.front_desk_branches) : null, u.id, now());
+    else run(`INSERT INTO user_access (user_id, branch_ids, front_desk, front_desk_branches, front_desk_mode, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET branch_ids = excluded.branch_ids, front_desk = excluded.front_desk, front_desk_branches = excluded.front_desk_branches, front_desk_mode = excluded.front_desk_mode, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      usr.id, next.branch_ids ? JSON.stringify(next.branch_ids) : null, next.front_desk ? 1 : 0, next.front_desk ? JSON.stringify(next.front_desk_branches) : null, next.front_desk ? next.front_desk_mode : null, u.id, now());
     audit(u, 'USER_ACCESS_UPDATED', 'user', usr.id, { login_id: usr.email, from: cur, to: next, changes: pv.changes }, { branch: usr.branch_id, ip: req.ip });
   });
   res.json(previewOf(usr, next, next));

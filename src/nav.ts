@@ -1,5 +1,6 @@
 import { GitFork, ListTree, LayoutDashboard, Users, Network, UserPlus, PackageCheck, Briefcase, Target, GraduationCap, FileText, Contact, HardHat, Clock, CalendarDays, CalendarClock, MonitorSmartphone,
-  DoorOpen, Scale, Activity, MapPinned, Satellite, KanbanSquare, Zap, Laptop, IndianRupee, Wallet, Plane, Calculator, Megaphone, PartyPopper, Handshake, LifeBuoy, LogOut, BarChart3, Sparkles, ShieldCheck, Settings, Crown, UserCog } from 'lucide-react';
+  DoorOpen, Scale, Activity, MapPinned, Satellite, KanbanSquare, Zap, Laptop, IndianRupee, Wallet, Plane, Calculator, Megaphone, PartyPopper, Handshake, LifeBuoy, LogOut, BarChart3, Sparkles, ShieldCheck, Settings, Crown, UserCog,
+  ConciergeBell, BadgeCheck, Package, UserCheck, DoorClosed, Boxes, ClipboardList, SlidersHorizontal, Inbox } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { Role } from '../shared/collections.ts';
 import { ROLE_HOME } from '../shared/collections.ts';
@@ -32,9 +33,20 @@ export function buildNav(role: Role): NavSection[] {
       { label: role === 'employee' ? 'My Attendance' : 'Attendance & Punches', path: '/attendance', module: 'attendance', icon: Clock },
       { label: mgmt ? 'Leave Management' : role === 'manager' ? 'Leave Approvals' : 'My Leave', path: '/leave', module: 'leave', icon: CalendarDays },
       { label: 'Shifts & Holidays', path: '/shifts-holidays', module: 'shifts_holidays', icon: CalendarClock },
-      { label: 'Front Desk Kiosk', path: '/kiosk', module: 'kiosk', icon: MonitorSmartphone },
       { label: 'Staff Movement & Pass', path: '/gate-pass', module: 'gate_pass', icon: DoorOpen },
       { label: 'Rules & Regulations', path: '/rules', module: 'rules', icon: Scale },
+    ] },
+    { title: 'Front Desk', items: [
+      { label: 'Front Desk Dashboard', path: '/front-desk', module: 'front_desk', icon: ConciergeBell },
+      { label: 'Employee Attendance Kiosk', path: '/kiosk', module: 'kiosk', icon: MonitorSmartphone },
+      { label: 'Visitor Management', path: '/front-desk/visitors', module: 'front_desk', icon: BadgeCheck },
+      { label: 'Courier Management', path: '/front-desk/couriers', module: 'front_desk', icon: Package },
+      { label: 'Interview Check-in', path: '/front-desk/interviews', module: 'front_desk', icon: UserCheck },
+      { label: 'Gate Pass & Movement', path: '/front-desk/movement', module: 'front_desk', icon: DoorClosed },
+      { label: 'Material Register', path: '/front-desk/materials', module: 'front_desk', icon: Boxes },
+      { label: 'Front Desk Reports', path: '/front-desk/reports', module: 'front_desk', icon: ClipboardList },
+      ...(role === 'super_admin' || role === 'hr' ? [{ label: 'Front Desk Settings', path: '/front-desk/settings', module: 'front_desk', icon: SlidersHorizontal }] : []),
+      { label: 'My Visitors & Couriers', path: '/my-front-desk', module: 'dashboard', icon: Inbox },
     ] },
     { title: 'Field Operations', items: [
       { label: 'Activity Monitoring', path: '/activity', module: 'activity', icon: Activity },
